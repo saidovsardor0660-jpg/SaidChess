@@ -1,0 +1,1 @@
+Cburnett chess pieces by Colin M. L. Burnett. GPL version 2 or later. SVG exported from TeX Live mpchess-cburnett MetaPost source, based on Lichess. Source: https://github.com/lichess-org/lila/tree/master/public/piece/cburnett ; https://ctan.org/pkg/mpchess . Conversion source included in pieces-source.mp and export.mp.
