@@ -6,4 +6,3 @@
 5. Open from two Telegram accounts to test online matchmaking, clocks, ELO, invite and tournament. `/health` should return {"ok":true}.
 
 Limits: 3-second polling, shared single Durable Object, one round tournament (2–8), no anti-cheat or full Chess.com parity. Stockfish browser WASM dependency is built by npm. Local testing only checks pure helpers and JS syntax; external npm access was unavailable, so build, chess rules, Stockfish and Telegram integration are not certified. No guaranteed uptime on free tier. No bot secrets included.
-SaidChess v3.0 — Production deployment
