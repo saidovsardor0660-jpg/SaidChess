@@ -1,0 +1,1 @@
+{"name":"saidchess","private":true,"type":"module","scripts":{"build":"node scripts/build.mjs","test":"node --test","deploy":"npm run build && wrangler deploy"},"dependencies":{"chess.js":"1.4.0","stockfish":"17.1.0"},"devDependencies":{"wrangler":"^4.0.0","esbuild":"^0.25.0"}}
