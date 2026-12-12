@@ -1,4 +1,5 @@
 export const goal = 5;
+export const freeGames = 2;
 let cachedName;
 async function telegram(env, method, params) {
   const response = await fetch(
@@ -53,24 +54,56 @@ export function recordStart(state, id, referrer) {
       owner.count = Math.min(goal, owner.count + 1);
     }
   }
-  return {
-    count: visits[id].count,
-    used: Boolean(state.users[id]?.firstLaunch),
-  };
+  return accessFor(state, id);
 }
-export function accessFor(state, user, username) {
-  const account = state.users[user.id];
-  const visit = (state.visits[user.id] ??= { count: 0 });
-  account.firstLaunch ??= user.launch;
+
+export function accessFor(state, id) {
+  const visit = (state.visits[id] ??= { count: 0 });
   const unlimited = visit.count >= goal;
+  const remaining = Math.max(0, freeGames - (visit.games ?? 0));
   return {
     count: visit.count,
     goal,
     unlimited,
-    locked: !unlimited && account.firstLaunch !== user.launch,
-    url: referralLink(username, user.id),
+    remaining,
+    locked: !unlimited && remaining === 0,
   };
 }
+
+export function useGame(state, id) {
+  const access = accessFor(state, id);
+  if (access.unlimited || access.locked) return false;
+  state.visits[id].games = freeGames - access.remaining + 1;
+  return access.remaining === 1;
+}
+
+export async function inviteMenu(env, id, count) {
+  const username = await botName(env);
+  const link = referralLink(username, id);
+  const text = [
+    "🎟 <b>Bepul partiyalaringiz tugadi</b>",
+    "Shaxmat va shashkani cheksiz o‘ynash uchun <b>5 ta yangi do‘stingizni</b> taklif qiling. Har bir do‘stingiz havolangiz orqali botga kirib, <b>Start</b> tugmasini bossin.",
+    "👥 Qo‘shilgan do‘stlar — <b>" + count + "/" + goal + "</b>",
+    link
+      ? "Hisobni tekshirish va o‘yinga qaytish uchun /start ni bosing."
+      : "Havolani olish uchun /start ni qayta yuboring.",
+  ].join("\n\n");
+  await telegram(env, "sendMessage", {
+    chat_id: id,
+    parse_mode: "HTML",
+    text,
+    ...(link
+      ? {
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: "🤝 Do‘stlarni taklif qilish", url: shareURL(link) }],
+            ],
+          },
+        }
+      : {}),
+  });
+}
+
 export async function welcome(env, origin, message) {
   const sender = message?.from;
   const command = message?.text?.match(/^\/start(?:@\w+)?(?:\s+(\S+))?\s*$/);
@@ -93,9 +126,13 @@ export async function welcome(env, origin, message) {
     },
   );
   if (!response.ok) throw Error("Taklif qayd etilmadi");
-  const { count, used } = await response.json();
-  const username = await botName(env);
-  const link = referralLink(username, id);
+  const access = await response.json();
+  if (access.locked) return inviteMenu(env, sender.id, access.count);
+  const name = sender.first_name?.trim();
+  const greeting =
+    name && /[\p{L}\p{N}]/u.test(name)
+      ? "Assalomu alaykum, " + name + "! 👋"
+      : "Assalomu alaykum! 👋";
   const open = (text, variant) => {
     const url = new URL(origin);
     url.searchParams.set("game", variant);
@@ -106,9 +143,12 @@ export async function welcome(env, origin, message) {
     [open("♞ Shaxmat", "chess"), open("◉ Shashka", "draughts")],
   ];
   const caption =
-    "Assalomu alaykum, " +
-    (sender.first_name || "aziz mehmon") +
-    "! 👋\nSaidChess’ga xush kelibsiz!\n\nDo‘stingizni bahsga chorlang, onlayn raqib toping yoki bugungi masalani yechib ko‘ring. Qaysi o‘yindan boshlaymiz?";
+    greeting +
+    "\nSaidChess’ga xush kelibsiz!\n\n" +
+    (access.unlimited
+      ? "♾ Shaxmat va shashka siz uchun cheksiz ochiq."
+      : "🎁 Sizda " + access.remaining + " ta bepul partiya bor.") +
+    "\n\nQaysi o‘yindan boshlaymiz?";
   const meta = {
     chat_id: sender.id,
     reply_markup: { inline_keyboard: keyboard },
@@ -122,32 +162,4 @@ export async function welcome(env, origin, message) {
   } catch {
     await telegram(env, "sendMessage", { ...meta, text: caption });
   }
-
-  // Keep the referral prompt below the game buttons in a separate message.
-  const unlocked = count >= goal;
-  const title = unlocked
-    ? "🎉 <b>Cheksiz kirish ochildi!</b>"
-    : used
-      ? "🎟 <b>Bepul kirishdan foydalandingiz</b>"
-      : "🎁 <b>Sizga 1 marta bepul kirish berildi!</b>";
-  const details = unlocked
-    ? "Endi shaxmat va shashkani istagan paytingiz o‘ynashingiz mumkin. Omad tilaymiz!"
-    : "Shaxsiy havolangiz orqali " + goal +
-      " ta yangi do‘stingiz botda <b>Start</b> tugmasini bossa, shaxmat va shashkaga <b>cheksiz kirish</b> ochiladi.";
-  const progress = "👥 Qo‘shilgan do‘stlar — <b>" + count + "/" + goal + "</b>";
-  const reminder = !link && !unlocked
-    ? "\n\nHavola hozircha tayyor emas. Birozdan keyin /start ni qayta yuboring."
-    : "";
-  await telegram(env, "sendMessage", {
-    chat_id: sender.id,
-    parse_mode: "HTML",
-    text: title + "\n\n" + details + "\n\n" + progress + reminder,
-    ...(link ? {
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: "🤝 Do‘stlarni taklif qilish", url: shareURL(link) }],
-        ],
-      },
-    } : {}),
-  });
 }

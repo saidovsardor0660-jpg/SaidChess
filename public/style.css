@@ -990,19 +990,6 @@ input[type="range"] {
   font-size: 24px;
   letter-spacing: -0.5px;
 }
-#refProgress {
-  display: flex;
-  gap: 6px;
-}
-#refProgress i {
-  flex: 1;
-  background: #62523f;
-  border-radius: 4px;
-  height: 7px;
-}
-#refProgress .done {
-  background: var(--gold);
-}
 #gameTabs {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1099,8 +1086,7 @@ input[type="range"] {
   width: 68px;
   margin: 0 auto 16px;
 }
-#daily,
-#bonus {
+#daily {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1130,10 +1116,6 @@ input[type="range"] {
 }
 #activity .panel {
   background: #483827;
-}
-#bonus {
-  font-size: 14px;
-  color: var(--gold);
 }
 #modalChoices:has(button:nth-child(3)) {
   grid-template-columns: 1fr 1fr 1fr;

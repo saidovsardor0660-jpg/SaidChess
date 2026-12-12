@@ -1,5 +1,12 @@
 import { Draughts } from "./draughts.js";
-import { accessFor, recordStart, welcome, botName } from "./telegram.js";
+import {
+  accessFor,
+  recordStart,
+  welcome,
+  botName,
+  inviteMenu,
+  useGame,
+} from "./telegram.js";
 import { loadArena, saveArena } from "./arena-store.js";
 import { Chess } from "chess.js";
 import {
@@ -164,6 +171,7 @@ export default {
 export class Arena {
   constructor(ctx, env = {}) {
     this.ctx = ctx;
+    this.env = env;
     this.botUsername = /^\w{5,32}$/.test(String(env.BOT_USERNAME ?? ""))
       ? env.BOT_USERNAME
       : null;
@@ -238,6 +246,7 @@ export class Arena {
           const { id, referrer } = await r.json();
           const first = !s.visits[id];
           const receipt = recordStart(s, id, referrer);
+          if (receipt.locked) s.visits[id].lastMenu = Date.now();
           saveArena(this.ctx.storage, this.s, s);
           this.s = s;
           if (first && s.visits[id].invitedBy)
@@ -258,7 +267,40 @@ export class Arena {
           played: 0,
           joined: now,
         });
-        const access = accessFor(s, user, name);
+        const access = accessFor(s, id);
+        const reminders = new Set();
+        function remind(player) {
+          const visit = s.visits[player];
+          if (visit && now - (visit.lastMenu ?? 0) > 60000) {
+            visit.lastMenu = now;
+            reminders.add(player);
+          }
+        }
+        function commit() {
+          const prior = arena.s;
+          saveArena(arena.ctx.storage, prior, s);
+          arena.s = s;
+          arena.notifyPlayers(
+            prior,
+            s,
+            id,
+            action.startsWith("friend") || action === "cancelFriendRequest"
+              ? body.id
+              : null,
+          );
+          for (const player of reminders) {
+            if (arena.env.BOT_TOKEN && arena.ctx.waitUntil) {
+              arena.ctx.waitUntil(
+                inviteMenu(arena.env, player, s.visits[player].count).catch(
+                  () =>
+                    console.warn(
+                      "Telegram menu unavailable. Retry via /start.",
+                    ),
+                ),
+              );
+            }
+          }
+        }
         me.name = me.nickname || user.name;
         me.handle = user.handle;
         me.seen = now;
@@ -287,6 +329,11 @@ export class Arena {
           if (g.result) return;
           g.clock = timeLeft(g, now);
           g.result = res;
+          if (res !== "aborted") {
+            for (const player of [g.w, g.b]) {
+              if (useGame(s, player)) remind(player);
+            }
+          }
           g.drawOffer = null;
           if (g.rated && res !== "aborted") {
             const a = statsFor(s.users[g.w], kindOf(g));
@@ -330,31 +377,77 @@ export class Arena {
             );
           }
         }
-        // Reopening may finish an ongoing match, but cannot start a new one.
+        // Reserve a local game on its first legal move. Replays of the same
+        // request and state polling never debit another game.
+        Object.assign(access, accessFor(s, id));
+        const visit = s.visits[id];
+        const ticket = body.localId;
+        const ownLocal = Boolean(
+          visit.local &&
+          visit.local.id === ticket &&
+          visit.local.launch === user.launch &&
+          visit.local.variant === variant,
+        );
+        if (action === "endLocal" && ownLocal) {
+          delete visit.local;
+          if (access.locked) remind(id);
+          commit();
+          return json({ access });
+        }
+        if (action === "startLocal" && (ownLocal || !access.locked)) {
+          if (active() || activeTournament(id) || s.queue[id])
+            throw Error("Faol onlayn partiya yoki qidiruv bor");
+          if (typeof ticket !== "string" || !/^[a-z0-9-]{16,64}$/i.test(ticket))
+            throw Error("Partiya raqami xato");
+          if (!ownLocal && !access.unlimited) {
+            if (visit.usedKeys?.includes(ticket))
+              throw Error("Partiya tugagan");
+            (visit.usedKeys ??= []).push(ticket);
+            visit.local = { id: ticket, launch: user.launch, variant };
+            useGame(s, id);
+          }
+          commit();
+          return json({ access: { ...accessFor(s, id), resume: true } });
+        }
         if (access.locked) {
           delete s.queue[id];
           const current = active();
           const resume = Boolean(current?.b || activeTournament(id));
-          access.resume = resume;
-          const allowed = [
-            "state",
-            "move",
-            "resign",
-            "abort",
-            "chat",
-            "drawOffer",
-            "drawAccept",
-            "drawDecline",
-            "report",
-          ];
-          if (!resume || !allowed.includes(action)) {
+          const result =
+            body.viewGame && Object.hasOwn(s.games, body.viewGame)
+              ? s.games[body.viewGame]
+              : null;
+          const viewing = result?.result && [result.w, result.b].includes(id);
+          access.resume = Boolean(resume || ownLocal);
+          const allowed =
+            (action === "state" && (resume || ownLocal || viewing)) ||
+            (resume &&
+              [
+                "move",
+                "resign",
+                "abort",
+                "chat",
+                "drawOffer",
+                "drawAccept",
+                "drawDecline",
+                "report",
+              ].includes(action));
+          if (!allowed) {
             if (current && !current.b) delete s.games[current.id];
-            saveArena(this.ctx.storage, this.s, s);
-            this.s = s;
+            if (
+              !resume &&
+              !ownLocal &&
+              action === "state" &&
+              visit.lastPromptLaunch !== user.launch
+            ) {
+              visit.lastPromptLaunch = user.launch;
+              remind(id);
+            }
+            commit();
             return json(
               {
                 access,
-                error: "Cheksiz kirish uchun 5 ta do‘stingizni taklif qiling",
+                error: "Telegram chatiga qayting va /start ni bosing.",
               },
               action === "state" ? 200 : 403,
             );
@@ -519,8 +612,7 @@ export class Arena {
                 (!g.target || g.target === id),
             );
             if (!g) {
-              saveArena(this.ctx.storage, this.s, s);
-              this.s = s;
+              commit();
               throw Error("Taklif kodi topilmadi yoki muddati tugagan");
             }
             if (current) delete s.games[current.id];
@@ -627,6 +719,7 @@ export class Arena {
               if (
                 active() ||
                 activeFor(other) ||
+                accessFor(s, other).locked ||
                 activeTournament(id) ||
                 activeTournament(other)
               )
@@ -767,6 +860,14 @@ export class Arena {
           if (t.players.some((p) => activeFor(p)?.b || activeTournament(p)))
             throw Error("Ishtirokchida faol o‘yin yoki turnir bor");
           for (const player of t.players) {
+            const allowance = accessFor(s, player);
+            if (
+              !allowance.unlimited &&
+              allowance.remaining < t.players.length - 1
+            )
+              throw Error(
+                "Ishtirokchilardan biriga barcha raundlar uchun partiya yetmaydi. Kichikroq turnir tanlang.",
+              );
             const pending = activeFor(player);
             if (pending) delete s.games[pending.id];
             delete s.queue[player];
@@ -878,17 +979,8 @@ export class Arena {
         return await respond(g);
 
         async function respond(game) {
-          const prior = arena.s;
-          saveArena(arena.ctx.storage, prior, s);
-          arena.s = s;
-          arena.notifyPlayers(
-            prior,
-            s,
-            id,
-            action.startsWith("friend") || action === "cancelFriendRequest"
-              ? body.id
-              : null,
-          );
+          Object.assign(access, accessFor(s, id));
+          commit();
           const expandProfile = (key, person) =>
             profile(
               key,

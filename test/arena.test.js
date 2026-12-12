@@ -5,7 +5,7 @@ import { Chess } from "chess.js";
 import { Arena } from "../src/worker.js";
 import { roundRobin } from "../src/arena-features.js";
 
-function fixture(legacy) {
+function fixture(legacy, env = {}) {
   const database = new DatabaseSync(":memory:");
   const storage = {
     sql: {
@@ -32,7 +32,9 @@ function fixture(legacy) {
     },
   };
   let pending = Promise.resolve();
+  const tasks = [];
   const context = {
+    waitUntil: (task) => tasks.push(task),
     storage,
     blockConcurrencyWhile(callback) {
       const operation = pending.then(callback);
@@ -40,8 +42,9 @@ function fixture(legacy) {
       return operation;
     },
   };
-  let arena = new Arena(context, { MODERATOR_IDS: "99" });
+  let arena = new Arena(context, { MODERATOR_IDS: "99", ...env });
   return {
+    tasks,
     async start(id, referrer) {
       const response = await arena.fetch(
         new Request("https://arena/start", {
@@ -53,7 +56,7 @@ function fixture(legacy) {
       return response.json();
     },
     restart() {
-      arena = new Arena(context, { MODERATOR_IDS: "99" });
+      arena = new Arena(context, { MODERATOR_IDS: "99", ...env });
     },
     async ask(
       id,
@@ -194,7 +197,11 @@ test("friendship uses mutual approval and targeted invite is visible only to the
 });
 
 test("tournament advances three rounds, pauses prize for review, and awards eligible winner", async () => {
-  const { ask } = fixture();
+  const { ask, start } = fixture();
+  for (const player of ["1", "2", "3", "4"]) {
+    await start(player);
+    for (let i = 0; i < 5; i++) await start(player + "00" + i, player);
+  }
   const tournament = (await ask("1", "createTournament", { name: "Cup" }))
     .tournaments[0];
   const id = tournament.id;
@@ -282,16 +289,28 @@ test("round-robin schedule gives every participant each opponent exactly once", 
   }
 });
 
-test("one shared launch, only five distinct new /start users unlock both games permanently", async () => {
+test("two games across sessions, only five distinct new /start users unlock both games permanently", async () => {
   const { ask, start, restart } = fixture();
   assert.equal((await start("1", "1")).count, 0);
-  assert.equal((await start("1")).used, false);
+  assert.equal((await start("1")).remaining, 2);
   assert.equal((await ask("1")).access.locked, false);
   assert.equal(
     (await ask("1", "state", { variant: "draughts" })).access.locked,
     false,
   );
   const again = () => ask("1", "state", {}, 200, "second");
+  assert.equal((await again()).access.remaining, 2);
+  const play = async (variant, localId) => {
+    const body = { variant, localId };
+    const first = await ask("1", "startLocal", body);
+    assert.deepEqual(await ask("1", "startLocal", body), first);
+    assert.ok((await ask("1", "state", body)).me);
+    await ask("1", "endLocal", body);
+  };
+  await play("chess", "local-1111111111111");
+  restart();
+  assert.equal((await again()).access.remaining, 1);
+  await play("draughts", "local-2222222222222");
   assert.equal((await again()).me, undefined);
   await ask("1", "queue", {}, 403, "second");
   await ask("2");
@@ -319,17 +338,53 @@ test("one shared launch, only five distinct new /start users unlock both games p
   assert.equal((await again()).access.locked, false);
 });
 
-test("reopening permits finishing an active match only", async () => {
-  const { ask } = fixture();
-  const invite = await ask("1", "invite", { variant: "draughts" });
-  const { game } = await ask("2", "join", { id: invite.inviteCode });
-  const second = (action = "state", status = 200) =>
-    ask("1", action, { id: game.id }, status, "second");
-  assert.equal((await second()).access.resume, true);
-  await second("queue", 403);
-  await second("resign");
-  assert.equal((await second()).access.locked, true);
-  await second("rematch", 403);
+test("online results trigger one chat menu per player after the second game only", async (t) => {
+  const messages = [];
+  t.mock.method(globalThis, "fetch", async (url, req) => {
+    messages.push({ url, ...JSON.parse(req.body) });
+    return Response.json({ ok: true });
+  });
+  const { ask, tasks } = fixture(undefined, {
+    BOT_TOKEN: "dummy",
+    BOT_USERNAME: "example_bot",
+  });
+  for (const step of ["abort", "resign", "resign"]) {
+    const invite = await ask("1", "invite", { variant: "draughts" });
+    const { game } = await ask("2", "join", { id: invite.inviteCode });
+    assert.ok((await ask("1", "state", {}, 200, crypto.randomUUID())).me);
+    assert.equal(messages.length, 0);
+    await ask("1", step, { id: game.id });
+    if (step === "abort") assert.equal((await ask("1")).access.remaining, 2);
+  }
+  assert.equal((await ask("2")).access.locked, true);
+  await ask("2", "queue", {}, 403);
+  await ask("1", "startLocal", { localId: crypto.randomUUID() }, 403);
+  await Promise.all(tasks);
+  assert.deepEqual(messages.map((m) => m.chat_id).sort(), ["1", "2"]);
+  assert.ok(messages.every((m) => m.text.includes("0/5")));
+});
+
+test("local second game can finish, no prompt on first move, no third game", async (t) => {
+  const messages = [];
+  t.mock.method(globalThis, "fetch", async (url, req) => {
+    messages.push(JSON.parse(req.body));
+    return Response.json({ ok: true });
+  });
+  const { ask, tasks } = fixture(undefined, {
+    BOT_TOKEN: "dummy",
+    BOT_USERNAME: "example_bot",
+  });
+  for (const variant of ["chess", "draughts"]) {
+    const data = { variant, localId: crypto.randomUUID() };
+    await ask("1", "startLocal", data);
+    assert.ok((await ask("1", "state", data)).me);
+    assert.equal(messages.length, 0);
+    await ask("1", "endLocal", data);
+  }
+  await ask("1", "invite", {}, 403);
+  await Promise.all(tasks);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0].text, /5 ta yangi/);
 });
 
 test("shared friends persist and invite colors work in both games", async () => {

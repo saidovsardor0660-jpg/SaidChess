@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/worker.js";
-test("verified private /start sends welcome photo with two games and a personal referral link", async (t) => {
-  let access = { count: 0, used: false };
+test("verified private /start sends only the menu appropriate to the current allowance", async (t) => {
+  let access = { count: 0, remaining: 2, locked: false };
   let photoFails = false;
   const events = [],
     calls = [];
@@ -49,8 +49,9 @@ test("verified private /start sends welcome photo with two games and a personal 
   assert.match(first.url, /sendPhoto$/);
   assert.equal(first.photo, "https://app.example/welcome.jpg");
   assert.match(first.caption, /Sardor/);
-  assert.equal(calls.length, 2);
-  assert.doesNotMatch(first.caption, /bepul|cheksiz|0\/5/i);
+  assert.equal(calls.length, 1);
+  assert.match(first.caption, /2 ta bepul/);
+  assert.doesNotMatch(first.caption, /taklif|0\/5/i);
   assert.equal(first.reply_markup.inline_keyboard.length, 1);
   const [games] = first.reply_markup.inline_keyboard;
   assert.deepEqual(
@@ -71,22 +72,37 @@ test("verified private /start sends welcome photo with two games and a personal 
       "https://t.me/example_bot?start=ref_37",
     );
   }
-  checkCard(calls[1], "0/5");
-  assert.match(calls[1].text, /1 marta bepul/);
-  assert.match(calls[1].text, /5 ta yangi do‘stingiz/);
-  access = { count: 2, used: true };
   photoFails = true;
+  access = { remaining: 1, locked: false };
   await send("test");
-  assert.match(calls[2].url, /sendPhoto$/);
-  assert.match(calls[3].url, /sendMessage$/);
-  assert.equal(calls[3].text, first.caption);
-  assert.deepEqual(calls[3].reply_markup, first.reply_markup);
-  checkCard(calls[4], "2/5");
-  assert.match(calls[4].text, /foydalandingiz/);
+  assert.match(calls[1].url, /sendPhoto$/);
+  assert.match(calls[2].url, /sendMessage$/);
+  assert.match(calls[2].text, /1 ta bepul/);
+  assert.deepEqual(calls[2].reply_markup, first.reply_markup);
   photoFails = false;
-  access = { count: 5, used: true };
+  access = { count: 0, locked: true };
   await send("test");
-  checkCard(calls[6], "5/5");
-  assert.match(calls[6].text, /Cheksiz kirish ochildi/);
-  assert.doesNotMatch(calls[6].text, /bepul|bossa/);
+  checkCard(calls[3], "0/5");
+  access.count = 4;
+  await send("test");
+  checkCard(calls[4], "4/5");
+  access = { count: 5, unlimited: true, locked: false };
+  await send("test");
+  assert.equal(calls.length, 6);
+  assert.match(calls[5].caption, /cheksiz/);
+  assert.deepEqual(calls[5].reply_markup, first.reply_markup);
+});
+
+test("referral UI is confined to Telegram, not the boards or the app home", async () => {
+  const { readFile } = await import("node:fs/promises");
+  for (const file of ["public/index.html", "src/client.js", "src/access.js"]) {
+    const source = await readFile(
+      new URL("../" + file, import.meta.url),
+      "utf8",
+    );
+    assert.doesNotMatch(
+      source,
+      /shareRef|copyRef|refProgress|Do‘stlarni taklif qilish|start=ref_|access\.url|id="bonus"/,
+    );
+  }
 });

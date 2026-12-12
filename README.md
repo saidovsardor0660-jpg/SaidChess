@@ -1,16 +1,15 @@
-# SaidChess 6.0 — Shaxmat va shashka
+# SaidChess 6.2 — Shaxmat va shashka
 
-## V5 dan yangilash
+## V6 dan yangilash
 
-Arxivni oching. Avvalgi GitHub loyihasining asosiy katalogiga ichidagi fayl va papkalarni birga yuklang. GitHub’da `public/index.html`, `public/welcome.jpg`, `scripts/build.mjs`, `src/worker.js` va `src/telegram.js` ko‘rinishi kerak. O‘zgarishlarni bitta commit bilan saqlang. Ishlab turgan Cloudflare Worker nomi, domeni, Durable Object va sirlarini saqlang. Tokenlarni GitHub’ga joylamang.
-
-Muvaffaqiyatli deploydan keyin botga qayta `/start` yuboring. Eski xabarlardagi tugmalar avtomatik yangilanmaydi. Bot rasmni Worker domenidagi `/welcome.jpg` manzilidan oladi. Telegram suratni yuklay olmasa, matn va tugmalar yuboriladi. Yangilanishdan oldingi profil, do‘stlar va shaxmat reytingi saqlanadi.
+ZIP ichidagi `src`, `public` va `test` papkalarini mavjud GitHub loyihasining asosiy katalogiga birga yuklang. Mavjud papkalarni o‘chirmang. Cloudflare’da yangilanish tugagach, botning shaxsiy chatiga `/start` yuboring. Fon rasmi va ikkita o‘yin tugmasi chatda chiqadi. Avval yuborilgan xabarlar o‘zgarmaydi.
 
 ## Kirish va takliflar
 
-- V6 da Mini App birinchi marta ochilgan sessiya bepul. Faqat `/start` yuborish bu imkoniyatni ishlatmaydi. Bir sessiyada ikkala o‘yin ham ochiq. Shu oynani yangilash va o‘yin turini almashtirish mumkin.
-- Yangi sessiya ochilganda 5 ta yangi Telegram akkaunti shaxsiy havola orqali botni ishga tushirgan bo‘lishi kerak. Havolani ulashishning o‘zi hisoblanmaydi. Takroriy, avval ro‘yxatdan o‘tgan akkauntlar va o‘zini taklif qilish hisobga kirmaydi. V5 da faqat /start yuborib, ilovani ochmagan odamlar bo‘yicha tarix yo‘q.
-- Hisoblagich 5/5 bo‘lganda har ikkala o‘yin cheksiz ochiladi. Tugallanmagan onlayn partiya yoki boshlangan turnirni cheklov paytida ham tugatish mumkin.
+- Shaxmat va shashka uchun jami 2 ta bepul partiya. V6 dagi eski kirishlar hisobga olinmaydi. Oldingi do‘stlar, reyting va takliflar hisoblagichi saqlanadi. Oynani qayta ochish, masalalar, darslar va qidiruv bepul.
+- Kompyuter yoki bir qurilmadagi o‘yinda birinchi yurishdan boshlab partiya hisoblanadi. Undan keyin chiqib ketish ham bitta imkoniyatni ishlatadi. Onlayn va do‘stlik partiyasi natija qayd etilganda hisoblanadi. Natijasiz bekor qilingan onlayn partiya hisobga kirmaydi. Turnir boshlanishi uchun har bir ishtirokchiga barcha partiyalari uchun imkoniyat yetishi kerak.
+- Ikkinchi partiyadan keyin bot Telegram chatiga taklif tugmasini yuboradi. Natijani ko‘rib, orqaga qayting. Agar xabar kelmasa yoki hisoblagichni yangilash kerak bo‘lsa, chatda `/start` yuboring. 5 ta yangi Telegram akkaunti shaxsiy havoladan kirib Start tugmasini bosgach, ikkala o‘yin cheksiz ochiladi. Bitta akkaunt bir marta sanaladi. O‘zini taklif qilish va eski akkauntlar hisobga kirmaydi.
+- Taklif uchun havola va hisoblagich faqat Telegram chatida. Ilovadagi «Birga o‘ynash» va partiya kodi mavjud do‘stlar bilan o‘yin boshlash uchun ishlatiladi.
 - Profil, do‘stlik va umumiy daraja ikkala o‘yinda bir xil. Reytinglar, onlayn qidiruv va darslar alohida. Profil orqali o‘yinchini toping, so‘rov yuboring. Qabul qilgan do‘stingizga taklif yuborayotganda o‘zingizga oq, qora yoki tasodifiy rangni tanlang.
 - 8×8 ruscha shashkada 12 tadan dona bor. Olish majburiy, orqaga olish mumkin. Ketma-ket olishda har bir qo‘nish katagini bosing. Damka uzoq diagonal bo‘ylab yuradi. Oxirgi qatorga olish bilan yetgan dona shu yurishning o‘zida damka bo‘lib olishni davom ettiradi. Shashkada 108 ta masala va 14 ta rasmli slayd mavjud. Har kuni Toshkent vaqti bilan har ikki o‘yin uchun kun masalasi yangilanadi.
 

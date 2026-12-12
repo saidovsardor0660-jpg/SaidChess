@@ -8,7 +8,7 @@
     />
     <title>SaidChess</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/style.css?v=62" />
   </head>
   <body>
     <div id="intro" class="intro" aria-hidden="true">
@@ -20,11 +20,6 @@
       <div class="panel">
         <h1 id="gateTitle">SaidChess</h1>
         <p id="gateCopy">Telegram orqali kirish tekshirilmoqda…</p>
-        <div id="refProgress" hidden></div>
-        <button id="shareRef" class="primary" hidden>
-          Do‘stlarni taklif qilish
-        </button>
-        <button id="copyRef" hidden>Havolani nusxalash</button>
         <button id="recheck">Qayta tekshirish</button>
       </div>
     </section>
@@ -80,7 +75,6 @@
             </button>
           </div>
           <button id="resume" hidden>Faol o‘yinga qaytish</button>
-          <button id="bonus" hidden></button>
           <div class="panel" id="lastGame" hidden>
             <h2>So‘nggi partiya</h2>
             <p id="lastGameSummary"></p>
@@ -127,7 +121,7 @@
             </div>
           </div>
           <button class="primary big" id="online">Online raqib topish</button
-          ><button id="invite">Do‘stga taklif</button
+          ><button id="invite">Partiya kodi yaratish</button
           ><button id="join"># Taklif kodini kiritish</button
           ><button data-page="tournaments">🏆 Turnirlar</button>
           <div class="panel">
@@ -355,6 +349,6 @@
       </div>
       <form method="dialog"><button>Yopish</button></form>
     </dialog>
-    <script type="module" src="/app.js"></script>
+    <script type="module" src="/app.js?v=62"></script>
   </body>
 </html>

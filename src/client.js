@@ -61,6 +61,9 @@ let mode = "local";
 let config = { minutes: 10, increment: 0 };
 let localClock = { w: 600_000, b: 600_000 };
 let localResult, localReason;
+let localId = null,
+  localStarted = false;
+let returnToChat = false;
 let localAt = Date.now();
 let serverAt = Date.now();
 let flipped = false;
@@ -298,6 +301,12 @@ $("preset").onchange = () => {
 for (const button of document.querySelectorAll("[data-page]"))
   button.onclick = () => show(button.dataset.page);
 $("back").onclick = () => {
+  if (busy || netBusy) return;
+  if (page === "game" && localStarted) endLocal();
+  if (returnToChat || (state?.access?.locked && !state.access.resume)) {
+    renderAccess({ locked: true }, tg);
+    return;
+  }
   if (page === "game" && mode === "puzzle") {
     show("puzzles");
     return;
@@ -316,11 +325,23 @@ async function api(action, body) {
       "X-Telegram-Init": tg.initData,
       "X-Launch": launchId,
     },
-    body: JSON.stringify({ variant, ...body }),
+    body: JSON.stringify({
+      variant,
+      localId: localStarted ? localId : undefined,
+      viewGame: page === "game" ? onlineGame()?.id : undefined,
+      ...body,
+    }),
+    keepalive: action === "endLocal",
     signal: AbortSignal.timeout(12_000),
   });
   const data = await response.json();
-  if (data.access) renderAccess(data.access, tg);
+  if (data.access) {
+    const viewingResult =
+      page === "game" &&
+      (localResult || (data.game?.result && onlineGame()?.id === data.game.id));
+    returnToChat = data.access.locked && !data.access.resume;
+    if (!(returnToChat && viewingResult)) renderAccess(data.access, tg);
+  }
   if (!response.ok) throw Error(data.error || "Server xatosi");
   return data;
 }
@@ -561,6 +582,7 @@ function renderGame() {
   if (page !== "game") return;
   const game = onlineGame();
   const result = game?.result ?? localResult;
+  if (localResult && localStarted) endLocal();
   const reason = game?.reason ?? localReason;
   const { position, marker, history } = reachedPosition();
   const preview = chain ? position.preview(chain.from, chain.path) : position;
@@ -640,7 +662,10 @@ function renderGame() {
   $("cancel").hidden = mode !== "online" || Boolean(game?.b) || Boolean(result);
   $("cancel").disabled = launching;
   $("rematch").hidden =
-    !result || mode === "puzzle" || (!game?.b && mode === "online");
+    !result ||
+    returnToChat ||
+    mode === "puzzle" ||
+    (!game?.b && mode === "online");
   $("puzzleContinue").hidden =
     mode !== "puzzle" || !result || puzzleIndex === puzzles.length - 1;
   $("draw").hidden = mode !== "online" || !game?.b || Boolean(result);
@@ -854,11 +879,36 @@ async function submitMove(move) {
     puzzleMove(move);
     return;
   }
+  if (!localStarted && !state?.access?.unlimited) {
+    const key = localId;
+    ++networkGeneration;
+    const result = await api("startLocal", { localId: key });
+    if (key !== localId || localResult) return;
+    localStarted = true;
+    state.access = result.access;
+  }
   const clock = currentClock();
   if (clock[chess.turn()] <= 0) return;
   finishLocalMove(chess.move(move), clock);
   if (mode === "computer" && !localResult) think();
 }
+
+function endLocal() {
+  if (!localStarted) return;
+  const key = localId;
+  localStarted = false;
+  if (state?.access?.locked) {
+    state.access.resume = false;
+    returnToChat = true;
+  }
+  ++networkGeneration;
+  api("endLocal", { localId: key }).catch(() => {
+    liveDirty = true;
+  });
+}
+window.addEventListener("pagehide", (event) => {
+  if (!event.persisted && localStarted) endLocal();
+});
 
 function finishLocalMove(move, clock) {
   localClock = clock;
@@ -973,12 +1023,18 @@ function think() {
 }
 
 function startLocal(next, time) {
+  if (returnToChat || state?.access?.locked) {
+    renderAccess({ locked: true }, tg);
+    return;
+  }
   if (liveGame() || state?.waiting) {
     notice("Faol onlayn partiya yoki qidiruv bor");
     return;
   }
   stopEngine();
   mode = next;
+  localId = crypto.randomUUID();
+  localStarted = false;
   resetBoard();
   config = time;
   localClock = { w: time.minutes * 60_000, b: time.minutes * 60_000 };
@@ -1479,7 +1535,7 @@ function updateCommunity(data) {
         (friend.online ? "Onlayn" : "Oflayn") + " · " + gameProfile(friend).elo,
         [
           makeButton("Profil", () => showProfile(friend)),
-          makeButton("O‘yinga taklif", async () => {
+          makeButton("Birga o‘ynash", async () => {
             try {
               await inviteFriend(friend.id);
             } catch (error) {
@@ -1806,11 +1862,7 @@ async function shareInvite(code, targeted) {
   );
   if (result === "share")
     await shareText(
-      "SaidChess · " +
-        gameName(variant) +
-        "\nTaklif kodi " +
-        code +
-        (state?.access?.url ? "\n" + state.access.url : ""),
+      "SaidChess · " + gameName(variant) + "\nTaklif kodi " + code,
     );
 }
 
@@ -1874,7 +1926,7 @@ function playerAction(person) {
   const matches = (item) => item.id === id;
   if (state.friends.some(matches))
     return [
-      "O‘yinga taklif",
+      "Birga o‘ynash",
       async () => {
         try {
           await inviteFriend(id);
