@@ -105,29 +105,10 @@ export async function welcome(env, origin, message) {
   const keyboard = [
     [open("♞ Shaxmat", "chess"), open("◉ Shashka", "draughts")],
   ];
-  const details =
-    count >= goal
-      ? "Cheksiz kirish ochildi. Omad tilaymiz!"
-      : (used
-          ? "Keyingi kirish uchun 5 ta yangi do‘stingizni taklif qiling."
-          : "Birinchi kirish bepul. Keyingi safar cheksiz o‘ynash uchun 5 ta yangi do‘stingizni taklif qiling.") +
-        "\nHavolangizdan botni boshlaganlar — " +
-        count +
-        "/" +
-        goal +
-        ".";
-  if (link && count < goal)
-    keyboard.push([
-      {
-        text: "Do‘stlarni taklif qilish · " + count + "/5",
-        url: shareURL(link),
-      },
-    ]);
   const caption =
     "Assalomu alaykum, " +
     (sender.first_name || "aziz mehmon") +
-    "! 👋\nSaidChess’ga xush kelibsiz!\n\nDo‘stingizni bahsga chorlang, onlayn raqib toping yoki bugungi masalani yechib ko‘ring. Qaysi o‘yindan boshlaymiz?\n\n" +
-    details;
+    "! 👋\nSaidChess’ga xush kelibsiz!\n\nDo‘stingizni bahsga chorlang, onlayn raqib toping yoki bugungi masalani yechib ko‘ring. Qaysi o‘yindan boshlaymiz?";
   const meta = {
     chat_id: sender.id,
     reply_markup: { inline_keyboard: keyboard },
@@ -141,4 +122,32 @@ export async function welcome(env, origin, message) {
   } catch {
     await telegram(env, "sendMessage", { ...meta, text: caption });
   }
+
+  // Keep the referral prompt below the game buttons in a separate message.
+  const unlocked = count >= goal;
+  const title = unlocked
+    ? "🎉 <b>Cheksiz kirish ochildi!</b>"
+    : used
+      ? "🎟 <b>Bepul kirishdan foydalandingiz</b>"
+      : "🎁 <b>Sizga 1 marta bepul kirish berildi!</b>";
+  const details = unlocked
+    ? "Endi shaxmat va shashkani istagan paytingiz o‘ynashingiz mumkin. Omad tilaymiz!"
+    : "Shaxsiy havolangiz orqali " + goal +
+      " ta yangi do‘stingiz botda <b>Start</b> tugmasini bossa, shaxmat va shashkaga <b>cheksiz kirish</b> ochiladi.";
+  const progress = "👥 Qo‘shilgan do‘stlar — <b>" + count + "/" + goal + "</b>";
+  const reminder = !link && !unlocked
+    ? "\n\nHavola hozircha tayyor emas. Birozdan keyin /start ni qayta yuboring."
+    : "";
+  await telegram(env, "sendMessage", {
+    chat_id: sender.id,
+    parse_mode: "HTML",
+    text: title + "\n\n" + details + "\n\n" + progress + reminder,
+    ...(link ? {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "🤝 Do‘stlarni taklif qilish", url: shareURL(link) }],
+        ],
+      },
+    } : {}),
+  });
 }
