@@ -1,25 +1,1802 @@
-import {Chess} from 'chess.js';
-const $=id=>document.getElementById(id),tg=window.Telegram?.WebApp;tg?.ready();tg?.expand();
-let chess=new Chess(),mode='local',page='home',selected=null,flipped=false,state=null,engine=null,busy=false,netBusy=false,poll=false,computerColor='b',last=null,localClock={w:600000,b:600000},localAt=Date.now(),localInc=0,localResult=null,localConfig={minutes:10,increment:0},clockAt=Date.now(),soundOn=localStorage.getItem('scSound')!=='off',audio,offerKind=null,puzzleIndex=0;
-const puzzles=[{fen:'7k/5Q2/6K1/8/8/8/8/8 w - - 0 1',hint:'Farzin bilan mat qo‘ying.'},{fen:'6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1',hint:'Oxirgi qatordagi mat.'},{fen:'7k/6pp/8/8/8/8/5QPP/6K1 w - - 0 1',hint:'Farzin bilan mat.'}];
-let solved=Number(localStorage.getItem('scSolved')||0);const lessons=[['Donalar qiymati','Piyoda 1, ot 3, fil 3, rux 5, farzin 9. Shohni yo‘qotib bo‘lmaydi.'],['Markazni egallash','e4, d4, e5 va d5 kataklarini nazorat qiling.'],['Rivojlantirish','Ot va fillarni faol kataklarga chiqaring.'],['Rokirovka','Shoh xavfsizligi uchun rokirovka qiling. Shoh shoh ostida bo‘lmasligi va yo‘li hujum ostida bo‘lmasligi kerak.'],['Mat va pat','Shoh hujum ostida va qonuniy yurish yo‘q bo‘lsa mat. Hujum bo‘lmasa pat — durang.']];
-const status=t=>$('status').textContent=t;let noticeTimer;function notice(t){$('notice').textContent=t;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('notice').textContent='',4000)}
-function sound(kind){if(!soundOn)return;try{audio??=new (window.AudioContext||window.webkitAudioContext)();if(audio.state==='suspended')audio.resume();const tones=kind==='end'?[440,554,660]:kind==='capture'?[190,130]:kind==='check'?[550,380]:[320];tones.forEach((f,i)=>{const o=audio.createOscillator(),g=audio.createGain(),at=audio.currentTime+i*.11;o.type='sine';o.frequency.setValueAtTime(f,at);g.gain.setValueAtTime(.11,at);g.gain.exponentialRampToValueAtTime(.001,at+.14);o.connect(g);g.connect(audio.destination);o.start(at);o.stop(at+.15)})}catch{}}
-$('sound').onclick=()=>{soundOn=!soundOn;localStorage.setItem('scSound',soundOn?'on':'off');$('sound').textContent=soundOn?'♫':'×♫';if(soundOn)sound('move')};$('sound').textContent=soundOn?'♫':'×♫';document.addEventListener('pointerdown',()=>{if(soundOn&&!audio)try{audio=new (window.AudioContext||window.webkitAudioContext)();audio.resume()}catch{}},{once:true});
-function show(p){page=p;document.querySelectorAll('.page').forEach(e=>e.hidden=e.id!==p);document.body.classList.toggle('game-mode',p==='game');$('back').hidden=p==='home';$('title').textContent=({home:'♞ SaidChess',play:'O‘ynash',game:'SaidChess • O‘yin',puzzles:'Masalalar',learn:'Ta’lim',profile:'Profil',tournaments:'Turnirlar'})[p];document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===p));if(p==='game'){tg?.expand();render()}if(p==='puzzles')renderPuzzles();window.scrollTo(0,0)}
-function liveGame(){return state?.game&&!state.game.result}document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>show(b.dataset.page));$('back').onclick=()=>{if(page==='game'&&mode==='online'&&liveGame()){show('home');return}if(page==='game')stopEngine();show('home')};$('resume').onclick=()=>{mode='online';localResult=null;flipped=state.game.b===state.me.id;show('game');apply(state,true)};
-function config(){let [minutes,increment]=$('preset').value==='custom'?[Number($('minutes').value),Number($('increment').value)]:$('preset').value.split(',').map(Number);if(!Number.isInteger(minutes)||minutes<1||minutes>180||!Number.isInteger(increment)||increment<0||increment>60)throw Error('Vaqt: 1–180 daqiqa, 0–60 soniya');return{minutes,increment}}$('preset').onchange=()=>$('custom').hidden=$('preset').value!=='custom';
-async function api(action,body){if(!tg?.initData)throw Error('Online o‘yin uchun Telegram orqali oching');const r=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Telegram-Init':tg.initData},body:JSON.stringify(body||{})});const d=await r.json();if(!r.ok)throw Error(d.error||'Server xatosi');return d}
-function dialog(title,text,choices=[],input=null){return new Promise(resolve=>{const d=$('modal');if(d.open)d.close();$('modalTitle').textContent=title;$('modalText').textContent=text;$('modalInput').hidden=input===null;$('modalInput').value=input??'';$('modalChoices').replaceChildren();let done=false;const finish=v=>{if(done)return;done=true;d.close();resolve(v)};for(const [label,value] of choices){let b=document.createElement('button');b.textContent=label;b.onclick=()=>finish(value==='INPUT'?$('modalInput').value:value);$('modalChoices').append(b)}$('modalClose').onclick=()=>finish(null);d.oncancel=e=>{e.preventDefault();finish(null)};d.showModal()})}
-function onlineG(){return mode==='online'?state?.game:null}function currentClock(){const g=onlineG();if(mode==='online'){if(!g)return null;const c={...g.clock};if(g.b&&!g.result)c[g.turn]=Math.max(0,c[g.turn]-(Date.now()-clockAt));return c}if(mode==='puzzle')return null;const c={...localClock};if(!localResult)c[chess.turn()]=Math.max(0,c[chess.turn()]-(Date.now()-localAt));return c}
-function clocks(){const g=onlineG(),c=currentClock(),bottom=flipped?'b':'w',top=flipped?'w':'b';for(const [el,color] of [[$('opClock'),top],[$('myClock'),bottom]]){el.hidden=!c;if(!c)continue;let n=Math.ceil(c[color]/1000);el.textContent=Math.floor(n/60)+':'+String(n%60).padStart(2,'0');el.classList.toggle('active',!g?.result&&!localResult&&chess.turn()===color);el.classList.toggle('low',n<=10)}if(c&&mode!=='online'&&mode!=='puzzle'&&!localResult&&c[chess.turn()]===0){localClock=c;localResult=chess.turn()==='w'?'b':'w';stopEngine();sound('end');render()}}
-function render(){if(page!=='game')return;const g=onlineG(),legal=selected?chess.moves({square:selected,verbose:true}).map(m=>m.to):[];$('board').replaceChildren();for(let y=0;y<8;y++)for(let x=0;x<8;x++){const f=flipped?7-x:x,r=flipped?y+1:8-y,sq='abcdefgh'[f]+r,p=chess.get(sq),b=document.createElement('button');b.className=((f+r)%2===1?'dark ':'')+(p?'occupied ':'')+(selected===sq?'selected ':'')+(legal.includes(sq)?'legal ':'')+(last&&(last.from===sq||last.to===sq)?'last':'');if(p){const img=document.createElement('img');img.src='/pieces/'+p.color+p.type.toUpperCase()+'.svg';img.alt='';img.draggable=false;b.append(img)}if(x===0||y===7){if(x===0){const a=document.createElement('span');a.className='coord';a.textContent=r;b.append(a)}if(y===7){const a=document.createElement('span');a.className='coord file';a.textContent='abcdefgh'[f];b.append(a)}}b.setAttribute('aria-label',sq+(p?' '+p.color+p.type:''));b.onclick=()=>click(sq);$('board').append(b)}const bottom=flipped?'b':'w',top=flipped?'w':'b';$('opponent').textContent=g?.names?.[top]||(mode==='computer'?'Stockfish':top==='w'?'Oq':'Qora');$('player').textContent=g?.names?.[bottom]||(mode==='computer'?'Siz':bottom==='w'?'Oq':'Qora');$('opRating').textContent=g?.ratings?.[top]??'';$('myRating').textContent=g?.ratings?.[bottom]??'';$('moves').textContent=(g?g.moves.map(m=>m.san):chess.history()).join('  ');const result=g?.result||localResult;let message=result?(result==='draw'?'Durang':result==='w'?'Oq g‘alaba qozondi':'Qora g‘alaba qozondi')+(g?.reason==='resign'?' • Taslim bo‘ldi':g?.reason==='timeout'?' • Vaqt tugadi':g?.reason==='mate'?' • Mat':''):mode==='puzzle'?puzzles[puzzleIndex].hint:mode==='online'&&!g?.b?(g?'Taklif kodi: '+(g.code||g.id):'Raqib qidirilmoqda…'):(chess.turn()==='w'?'Oq':'Qora')+' yuradi'+(chess.isCheck()?' • Shoh!':'');status(message);$('cancel').hidden=!(mode==='online'&&(!g||!g.b)&&!result);$('rematch').disabled=!result;$('draw').disabled=!!result||mode!=='online'||!g?.b;$('resign').disabled=!!result||mode==='puzzle'||mode==='online'&&!g?.b;const incomingDraw=g?.drawOffer&&g.drawOffer!==state?.me?.id&&!result,incomingRematch=g?.rematchOffer&&g.rematchOffer!==state?.me?.id&&result;offerKind=incomingDraw?'draw':incomingRematch?'rematch':null;$('offer').hidden=!offerKind;$('offerText').textContent=incomingDraw?'Raqib durang taklif qildi':'Raqib revansh taklif qildi';clocks()}
-function stopEngine(){engine?.terminate();engine=null}function moveAudio(m){sound(chess.isGameOver()?'end':chess.isCheck()?'check':m?.captured?'capture':'move')}
-async function click(sq){if(busy||localResult||chess.isGameOver()||mode==='computer'&&chess.turn()===computerColor)return;const g=onlineG();if(mode==='online'&&(!g?.b||g.result||g[chess.turn()]!==state.me.id))return;const p=chess.get(sq);if(p?.color===chess.turn()){selected=sq;render();return}if(!selected)return;const candidates=chess.moves({square:selected,verbose:true}).filter(m=>m.to===sq);if(!candidates.length){selected=null;render();return}let promotion='q';busy=true;try{if(candidates.length>1){promotion=await dialog('Piyoda almashishi','Donani tanlang',[['Farzin','q'],['Rux','r'],['Fil','b'],['Ot','n']]);if(!promotion)return}const move={from:selected,to:sq,promotion};selected=null;if(mode==='online'){apply(await api('move',{...move,id:g.id}),true)}else if(mode==='puzzle'){const m=chess.move(move);if(chess.isCheckmate()){last=m;localResult='w';solved=Math.max(solved,puzzleIndex+1);localStorage.setItem('scSolved',String(solved));sound('end');render();notice('To‘g‘ri! Mat topildi.')}else{chess.undo();notice('Yana urinib ko‘ring');render()}}else{const c=currentClock(),color=chess.turn();if(c[color]<=0)return;const m=chess.move(move);localClock=c;localClock[color]+=localInc*1000;localAt=Date.now();last=m;if(chess.isGameOver())localResult=chess.isCheckmate()?color:'draw';moveAudio(m);render();if(mode==='computer'&&!localResult)think()}}catch(e){notice(e.message);render()}finally{busy=false}}
-function apply(s,force=false){if(!s)return;const prev=state?.game;state=s;const g=s.game;$('resume').hidden=!(g&&!g.result);$('profileName').textContent=s.me.name;$('rating').textContent=s.me.elo;$('played').textContent=s.me.played;$('profileStats').textContent='SaidChess shaxmatchisi';$('leaders').replaceChildren(...s.leaders.map((u,i)=>{let d=document.createElement('div');d.className='listrow';d.textContent=(i+1)+'. '+u.name+' — '+u.elo;return d}));$('tour').replaceChildren(...s.tournaments.map(t=>{const d=document.createElement('div');d.className='listrow';d.textContent=t.name+' • '+t.players.length+'/8 '+(t.done?' • yakunlandi':'');if(t.done){for(const id of t.players){const l=document.createElement('div');l.textContent=(s.leaders.find(x=>x.id===id)?.name||id)+' — '+t.points[id];d.append(l)}}else if(!t.round){const b=document.createElement('button');b.textContent=t.owner===s.me.id?'Boshlash':'Qo‘shilish';b.disabled=t.owner!==s.me.id&&t.players.includes(s.me.id);b.onclick=()=>action(t.owner===s.me.id?'startTournament':'joinTournament',{id:t.id},false);d.append(b)}return d}));if(g&&!g.result&&g.b&&g.id!==prev?.id&&(mode==='online'||page==='tournaments')){mode='online';localResult=null;show('game')}if(mode==='online'&&!g){chess=new Chess();last=null;selected=null;localResult=null;flipped=false;}if(mode==='online'&&g){const changed=g.id!==prev?.id||g.moves.length!==prev?.moves?.length;if(changed||force){chess=new Chess();for(const m of g.moves)chess.move(m);last=g.moves.at(-1)||null;if(g.id!==prev?.id){flipped=g.b===s.me.id;selected=null;localResult=null}else if(changed)selected=null;if(changed&&last&&prev?.id===g.id){const m=chess.history({verbose:true}).at(-1);moveAudio(m)}}if(g.result&&!prev?.result)sound('end');clockAt=Date.now()}if(mode==='online'&&page==='game')render()}
-async function action(a,b,open=true){if(netBusy||busy)return;netBusy=true;try{if(open){stopEngine();mode='online';localResult=null;show('game')}const s=await api(a,b);apply(s,true);if(a==='invite'&&s.game?.code){const code=s.game.code;dialog('Taklif kodi',code,[['Nusxalash','copy']]).then(v=>{if(v==='copy')navigator.clipboard?.writeText(code).catch(()=>notice(code))})}if(a==='cancel'){show('play');mode='local'}if(a==='drawOffer')notice('Durang taklifi yuborildi');if(a==='rematch'&&s.game?.result)notice('Revansh taklifi yuborildi')}catch(e){notice(e.message)}finally{netBusy=false}}
-$('online').onclick=()=>{try{action('queue',config())}catch(e){notice(e.message)}};$('invite').onclick=()=>{try{action('invite',config())}catch(e){notice(e.message)}};$('join').onclick=async()=>{const id=await dialog('Taklif kodi','Do‘stingiz yuborgan 6 xonali kodni kiriting',[['Qo‘shilish','INPUT']],'');if(id)action('join',{id:id.trim()})};$('cancel').onclick=()=>action('cancel');$('create').onclick=async()=>{const name=await dialog('Turnir yaratish','2–8 o‘yinchi, bir raund',[['Yaratish','INPUT']],'SaidChess Cup');if(name)action('createTournament',{name},false)};$('flip').onclick=()=>{flipped=!flipped;render()};$('resign').onclick=async()=>{if(!await dialog('Taslim bo‘lish','Bu o‘yin mag‘lubiyat bilan yakunlanadi.',[['Tasdiqlash',true]]))return;if(mode==='online')action('resign',{id:state.game.id});else{localClock=currentClock();localResult=chess.turn()==='w'?'b':'w';stopEngine();sound('end');render()}};$('draw').onclick=()=>action('drawOffer',{id:state.game.id});$('rematch').onclick=()=>{if(mode==='online')action('rematch',{id:state.game.id});else if(mode==='puzzle')startPuzzle(puzzleIndex);else start(mode,localConfig)};$('accept').onclick=()=>action(offerKind==='draw'?'drawAccept':'rematch',{id:state.game.id});$('decline').onclick=()=>action(offerKind==='draw'?'drawDecline':'rematchDecline',{id:state.game.id});
-function start(m,c){if(liveGame()){notice('Avval faol online o‘yinni yakunlang');return}stopEngine();mode=m;chess=new Chess();selected=null;flipped=false;last=null;localResult=null;localConfig=c;localClock={w:c.minutes*60000,b:c.minutes*60000};localInc=c.increment;localAt=Date.now();show('game');if(m==='computer'){try{engine=new Worker('/stockfish.js');engine.onerror=()=>{notice('Stockfish yuklanmadi');stopEngine()};engine.onmessage=e=>{const line=String(e.data);if(line.startsWith('bestmove')&&mode==='computer'&&!localResult&&chess.turn()===computerColor){const u=line.split(' ')[1];try{const c=currentClock();if(c.b<=0)return;const mv=chess.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]});localClock=c;localClock.b+=localInc*1000;localAt=Date.now();last=mv;if(chess.isGameOver())localResult=chess.isCheckmate()?'b':'draw';moveAudio(mv);render()}catch(err){notice(err.message)}}};engine.postMessage('uci');engine.postMessage('isready')}catch(e){notice(e.message)}}}
-function think(){if(!engine){notice('Stockfish mavjud emas');return}engine.postMessage('setoption name Skill Level value '+$('level').value);engine.postMessage('position fen '+chess.fen());engine.postMessage('go movetime 700')}$('local').onclick=()=>{try{start('local',config())}catch(e){notice(e.message)}};$('computer').onclick=()=>{try{start('computer',config())}catch(e){notice(e.message)}};
-function startPuzzle(i){if(liveGame()){notice('Avval faol o‘yinni yakunlang');return}stopEngine();puzzleIndex=i;mode='puzzle';chess=new Chess(puzzles[i].fen);selected=null;last=null;flipped=false;localResult=null;show('game')}function renderPuzzles(){$('puzzlePath').replaceChildren(...puzzles.map((p,i)=>{const b=document.createElement('button');b.textContent=(i<solved?'✓ ': '◇ ')+(i+1);b.className=i<solved?'solved':'';b.onclick=()=>startPuzzle(i);return b}))}$('nextPuzzle').onclick=()=>startPuzzle(Math.min(solved,puzzles.length-1));$('lessons').replaceChildren(...lessons.map(([name,desc],i)=>{const b=document.createElement('button');b.textContent=(i+1)+'. '+name;b.onclick=()=>dialog(name,desc);return b}));
-setInterval(()=>{if(page==='game')clocks()},250);setInterval(async()=>{if(!tg?.initData||poll||netBusy||busy)return;if(mode!=='online'&&page!=='profile'&&page!=='tournaments'&&page!=='home')return;poll=true;try{const fresh=await api('state');if(!netBusy&&!busy)apply(fresh)}catch(e){if(mode==='online'&&page==='game')notice(e.message)}finally{poll=false}},3000);show('home');if(tg?.initData)api('state').then(s=>apply(s)).catch(e=>notice(e.message));
+import { Chess } from "chess.js";
+import { toDataURL } from "qrcode";
+import { resultFor, timeoutResult } from "./core.js";
+import { lessons } from "./lessons.js";
+import { puzzles } from "./puzzles.js";
+import { pieceSound, prepareSound } from "./sounds.js";
+
+const $ = (id) => document.getElementById(id);
+const tg = window.Telegram?.WebApp;
+tg?.ready();
+tg?.expand();
+
+const titles = {
+  home: "♞ SaidChess",
+  play: "O‘ynash",
+  game: "SaidChess",
+  puzzles: "Masalalar",
+  learn: "O‘rganish",
+  profile: "Profil",
+  tournaments: "Turnirlar",
+};
+const gameModes = { bullet: "Bullet", blitz: "Blits", rapid: "Rapid" };
+const uci = (move) => move.from + move.to + (move.promotion ?? "");
+const opposite = (color) => (color === "w" ? "b" : "w");
+const colorName = (color) => (color === "w" ? "Oq" : "Qora");
+const formatDate = new Intl.DateTimeFormat("uz-UZ", {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+});
+const currentUser = () => state?.me?.id;
+const onlineGame = () => (mode === "online" && !launching ? state?.game : null);
+const liveGame = () => state?.game && !state.game.result;
+const computerColor = "b";
+
+let chess = new Chess();
+let state,
+  engine,
+  toastTimer,
+  matchTimer,
+  dragFrom,
+  puzzleStep,
+  selected,
+  lastMove,
+  premove;
+let page = "home";
+let mode = "local";
+let config = { minutes: 10, increment: 0 };
+let localClock = { w: 600_000, b: 600_000 };
+let localResult, localReason;
+let localAt = Date.now();
+let serverAt = Date.now();
+let flipped = false;
+let reviewing = null;
+let launching = false;
+let busy = false;
+let netBusy = false;
+let polling = false;
+let networkGeneration = 0;
+let liveSocket;
+let liveRetryAt = 0;
+let liveDirty = false;
+let lastPoll = -Infinity;
+let puzzleIndex = 0;
+let courseIndex = 0;
+let slideIndex = 0;
+let chatSignature = null;
+let volume = Number(localStorage.getItem("scVolume") ?? 85);
+let soundOn = localStorage.getItem("scSound") !== "off";
+
+function loadList(key) {
+  try {
+    const data = JSON.parse(localStorage.getItem(key) ?? "[]");
+    return new Set(Array.isArray(data) ? data : []);
+  } catch {
+    return new Set();
+  }
+}
+const solved = loadList("scPuzzlesV5");
+if (localStorage.getItem("scPuzzlesV5") === null) {
+  const oldProgress = Number(localStorage.getItem("scSolved") ?? 0);
+  for (let index = 0; index < Math.min(3, oldProgress); index++)
+    solved.add(index);
+}
+const completed = loadList("scLessonsV5");
+
+function notice(message) {
+  $("notice").textContent = message;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    $("notice").textContent = "";
+  }, 4500);
+}
+
+function playSound(kind) {
+  if (soundOn) pieceSound(kind, volume / 100);
+}
+
+function updateSound() {
+  $("sound").textContent = soundOn ? "♫" : "×♫";
+  $("sound").setAttribute("aria-pressed", String(soundOn));
+  $("muteText").textContent = soundOn ? "Ovozni o‘chirish" : "Ovozni yoqish";
+  $("volume").value = volume;
+}
+
+function toggleSound() {
+  soundOn = !soundOn;
+  localStorage.setItem("scSound", soundOn ? "on" : "off");
+  updateSound();
+  playSound("move");
+}
+
+$("sound").onclick = toggleSound;
+$("mute").onclick = toggleSound;
+$("volume").oninput = (event) => {
+  volume = Number(event.target.value);
+  localStorage.setItem("scVolume", String(volume));
+};
+$("volume").onchange = () => playSound("move");
+document.addEventListener(
+  "pointerdown",
+  () => {
+    if (soundOn) prepareSound();
+  },
+  { once: true },
+);
+updateSound();
+
+function show(next) {
+  page = next;
+  for (const section of document.querySelectorAll(".page"))
+    section.hidden = section.id !== next;
+  for (const button of document.querySelectorAll("nav button"))
+    button.classList.toggle("active", button.dataset.page === next);
+  document.body.classList.toggle("game-mode", next === "game");
+  $("back").hidden = next === "home";
+  $("title").textContent = titles[next];
+  if (next === "game") {
+    tg?.expand();
+    renderGame();
+  }
+  if (next === "puzzles") renderPuzzles();
+  if (next === "profile" && state) updateCommunity(state);
+  window.scrollTo(0, 0);
+}
+
+function readConfig() {
+  const [minutes, increment] =
+    $("preset").value === "custom"
+      ? [Number($("minutes").value), Number($("increment").value)]
+      : $("preset").value.split(",").map(Number);
+  if (
+    !Number.isInteger(minutes) ||
+    minutes < 1 ||
+    minutes > 180 ||
+    !Number.isInteger(increment) ||
+    increment < 0 ||
+    increment > 60
+  )
+    throw Error("Vaqt: 1–180 daqiqa, qo‘shimcha: 0–60 soniya");
+  return { minutes, increment };
+}
+
+$("preset").onchange = () => {
+  $("custom").hidden = $("preset").value !== "custom";
+};
+for (const button of document.querySelectorAll("[data-page]"))
+  button.onclick = () => show(button.dataset.page);
+$("back").onclick = () => {
+  if (page === "game" && mode === "puzzle") {
+    show("puzzles");
+    return;
+  }
+  if (page === "game" && mode !== "online") stopEngine();
+  show("home");
+};
+
+async function api(action, body) {
+  if (!tg?.initData)
+    throw Error("Onlayn o‘ynash uchun SaidChess’ni Telegram orqali oching");
+  const response = await fetch("/api/" + action, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Telegram-Init": tg.initData,
+    },
+    body: JSON.stringify(body ?? {}),
+    signal: AbortSignal.timeout(12_000),
+  });
+  const data = await response.json();
+  if (!response.ok) throw Error(data.error || "Server xatosi");
+  return data;
+}
+
+let closePrompt;
+function prompt(title, message, options = [], input = null) {
+  closePrompt?.();
+  return new Promise((resolve) => {
+    const modal = $("modal");
+    $("modalTitle").textContent = title;
+    $("modalText").textContent = message;
+    $("modalInput").hidden = input === null;
+    $("modalInput").value = input ?? "";
+    const controls = $("modalChoices");
+    controls.replaceChildren(
+      ...options.map(([label, value]) =>
+        makeButton(label, () =>
+          finish(value === "input" ? $("modalInput").value.trim() : value),
+        ),
+      ),
+    );
+    const finish = (value) => {
+      closePrompt = null;
+      modal.close();
+      resolve(value);
+    };
+    closePrompt = () => finish(null);
+    $("modalClose").onclick = closePrompt;
+    modal.oncancel = (event) => {
+      event.preventDefault();
+      finish(null);
+    };
+    $("modalInput").onkeydown = (event) => {
+      if (
+        event.key === "Enter" &&
+        options.some(([, value]) => value === "input")
+      )
+        finish($("modalInput").value.trim());
+    };
+    modal.showModal();
+  });
+}
+
+function makeButton(label, handler, className = "") {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  button.className = className;
+  button.onclick = handler;
+  return button;
+}
+
+function pieceImage(piece) {
+  const img = document.createElement("img");
+  img.src = "/pieces/" + piece.color + piece.type.toUpperCase() + ".svg";
+  img.alt = "";
+  img.draggable = false;
+  return img;
+}
+
+function drawBoard(board, position, options = {}) {
+  const legal = options.selected
+    ? position
+        .moves({ square: options.selected, verbose: true })
+        .map((move) => move.to)
+    : [];
+  const cells = [];
+  for (let y = 0; y < 8; y++) {
+    for (let x = 0; x < 8; x++) {
+      const file = options.flipped ? 7 - x : x;
+      const rank = options.flipped ? y + 1 : 8 - y;
+      const letter = "abcdefgh"[file];
+      const square = letter + rank;
+      const piece = position.get(square);
+      const cell = document.createElement(
+        options.interactive ? "button" : "div",
+      );
+      cell.className = "square";
+      cell.classList.toggle("dark", (file + rank) % 2 === 1);
+      cell.classList.toggle("occupied", Boolean(piece));
+      cell.classList.toggle("selected", options.selected === square);
+      cell.classList.toggle("legal", legal.includes(square));
+      cell.classList.toggle(
+        "last",
+        options.last?.from === square ||
+          options.last?.to === square ||
+          Boolean(options.highlights?.includes(square)),
+      );
+      cell.classList.toggle(
+        "prepared",
+        options.premove?.from === square || options.premove?.to === square,
+      );
+      if (options.interactive) {
+        cell.type = "button";
+        cell.dataset.square = square;
+        cell.setAttribute(
+          "aria-label",
+          square + (piece ? " " + piece.color + piece.type : ""),
+        );
+      }
+      if (piece) cell.append(pieceImage(piece));
+      if (options.interactive && (x === 0 || y === 7)) {
+        if (x === 0) addCoordinate(cell, rank);
+        if (y === 7) addCoordinate(cell, letter, " file");
+      }
+      if (
+        options.mate &&
+        piece?.type === "k" &&
+        piece.color === position.turn()
+      ) {
+        const crown = document.createElement("span");
+        crown.className = "mate-mark";
+        crown.setAttribute("aria-label", "Mat");
+        crown.innerHTML =
+          '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 7 4.5 4L12 4l4.5 7L21 7l-2.5 11h-13L3 7Z"/><path d="M7 21h10"/></svg>';
+        cell.append(crown);
+      }
+      cells.push(cell);
+    }
+  }
+  board.replaceChildren(...cells);
+}
+
+function addCoordinate(cell, text, className = "") {
+  const span = document.createElement("span");
+  span.className = "coord" + className;
+  span.textContent = text;
+  cell.append(span);
+}
+
+function currentClock() {
+  if (mode === "puzzle") return null;
+  if (mode === "online") {
+    const game = onlineGame();
+    if (!game?.b) return null;
+    const clock = { ...game.clock };
+    if (!game.result)
+      clock[game.turn] = Math.max(
+        0,
+        clock[game.turn] - (Date.now() - serverAt),
+      );
+    return clock;
+  }
+  const clock = { ...localClock };
+  if (!localResult)
+    clock[chess.turn()] = Math.max(
+      0,
+      clock[chess.turn()] - (Date.now() - localAt),
+    );
+  return clock;
+}
+
+function renderClocks() {
+  const game = onlineGame();
+  const clock = currentClock();
+  const bottom = flipped ? "b" : "w";
+  for (const [element, color] of [
+    [$("opClock"), opposite(bottom)],
+    [$("myClock"), bottom],
+  ]) {
+    element.hidden = !clock;
+    if (!clock) continue;
+    const seconds = Math.ceil(clock[color] / 1000);
+    element.textContent =
+      Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+    element.classList.toggle(
+      "active",
+      !(game?.result || localResult) && chess.turn() === color,
+    );
+    element.classList.toggle("low", seconds <= 10);
+  }
+  if (clock && mode !== "online" && !localResult && clock[chess.turn()] === 0) {
+    localClock = clock;
+    localResult = timeoutResult(chess);
+    localReason = "timeout";
+    stopEngine();
+    playSound("end");
+    renderGame();
+  }
+}
+
+function playerName(game, color) {
+  if (game?.names?.[color]) return game.names[color];
+  if (mode === "computer") return color === computerColor ? "Stockfish" : "Siz";
+  if (mode === "online")
+    return color === "w" ? (state?.me?.name ?? "Siz") : "Raqib";
+  return colorName(color);
+}
+
+function reachedPosition() {
+  const history = chess.history({ verbose: true });
+  if (reviewing === null) return { position: chess, marker: lastMove, history };
+  const position = new Chess(history[0]?.before ?? chess.fen());
+  let marker;
+  for (const move of history.slice(0, reviewing)) marker = position.move(move);
+  return { position, marker, history };
+}
+
+function resultMessage(result, reason) {
+  const resultText =
+    result === "aborted"
+      ? "Partiya bekor qilindi"
+      : result === "draw"
+        ? "Durang"
+        : colorName(result) + " g‘alaba qozondi";
+  const reasonText = {
+    mate: "Mat",
+    timeout: "Vaqt tugadi",
+    resign: "Taslim",
+    agreement: "Kelishuv",
+  }[reason];
+  return [resultText, reasonText].filter(Boolean).join(" · ");
+}
+
+function renderGame() {
+  if (page !== "game") return;
+  const game = onlineGame();
+  const result = game?.result ?? localResult;
+  const reason = game?.reason ?? localReason;
+  const { position, marker, history } = reachedPosition();
+  drawBoard($("board"), position, {
+    interactive: true,
+    flipped,
+    selected,
+    last: marker,
+    premove,
+    mate: position.isCheckmate(),
+  });
+  const bottom = flipped ? "b" : "w";
+  const top = opposite(bottom);
+  $("opponent").textContent = playerName(game, top);
+  $("player").textContent = playerName(game, bottom);
+  $("opRating").textContent = game?.ratings?.[top] ?? "";
+  $("myRating").textContent = game?.ratings?.[bottom] ?? "";
+  $("opAvatar").replaceChildren(pieceImage({ color: top, type: "k" }));
+  $("myAvatar").replaceChildren(pieceImage({ color: bottom, type: "k" }));
+  const ply = reviewing ?? history.length;
+  $("previousMove").disabled = ply === 0 || mode === "puzzle";
+  $("nextMove").disabled = ply === history.length || mode === "puzzle";
+  $("moves").textContent = history.map((move) => move.san).join("  ");
+  $("moves").hidden = history.length === 0;
+  const rating = game?.rating;
+  const myColor = game?.w === currentUser() ? "w" : "b";
+  const delta = rating?.delta[myColor];
+  let message = result
+    ? resultMessage(result, reason)
+    : mode === "puzzle"
+      ? puzzles[puzzleIndex].label
+      : mode === "online" && !game?.b
+        ? game?.code
+          ? "Taklif kodi: " + game.code
+          : "Raqib qidirilmoqda…"
+        : colorName(chess.turn()) +
+          " yuradi" +
+          (chess.isCheck() ? " · Shoh!" : "");
+  if (rating && result) {
+    const signed = (delta > 0 ? "+" : "") + delta;
+    message +=
+      " · " +
+      gameModes[rating.format] +
+      " " +
+      signed +
+      " (" +
+      rating.before[myColor] +
+      " → " +
+      rating.after[myColor] +
+      ") · K=" +
+      rating.factor;
+  }
+  if (reviewing !== null)
+    message = "Yurishlar tarixi · " + ply + "/" + history.length;
+  if (premove && reviewing === null)
+    message += " · Navbatdagi yurish belgilandi";
+  $("status").textContent = message;
+  $("gameChat").disabled = !game?.b;
+  $("cancel").hidden = mode !== "online" || Boolean(game?.b) || Boolean(result);
+  $("cancel").disabled = launching;
+  $("rematch").hidden =
+    !result || mode === "puzzle" || (!game?.b && mode === "online");
+  $("puzzleContinue").hidden =
+    mode !== "puzzle" || !result || puzzleIndex === puzzles.length - 1;
+  $("draw").hidden = mode !== "online" || !game?.b || Boolean(result);
+  $("abort").hidden =
+    !game?.b ||
+    Boolean(result) ||
+    Boolean(game.tournament) ||
+    history.length >= 2;
+  $("resign").hidden =
+    mode === "puzzle" || Boolean(result) || (mode === "online" && !game?.b);
+  $("shareGame").hidden =
+    mode === "puzzle" || (mode === "online" ? !game?.b : !history.length);
+  $("report").hidden = !game?.tournament;
+  const draw = game?.drawOffer && game.drawOffer !== currentUser() && !result;
+  const rematch =
+    game?.rematchOffer && game.rematchOffer !== currentUser() && result;
+  $("offer").hidden = !draw && !rematch;
+  $("offerText").textContent = draw
+    ? "Raqib durang taklif qildi"
+    : "Raqib revansh taklif qildi";
+  $("accept").onclick = () => gameAction(draw ? "drawAccept" : "rematch");
+  $("decline").onclick = () =>
+    gameAction(draw ? "drawDecline" : "rematchDecline");
+  if (mode === "online" && !game?.b && !result) {
+    showOverlay(
+      game?.code ? "Do‘stingizni kutyapmiz" : "Raqib qidirilmoqda",
+      game?.code ?? "",
+      true,
+    );
+  } else if ($("matchOverlay").classList.contains("searching")) {
+    $("matchOverlay").hidden = true;
+    $("matchOverlay").classList.remove("searching");
+  }
+  renderClocks();
+}
+
+function showOverlay(label, detail, searching = false) {
+  const overlay = $("matchOverlay");
+  if (
+    !overlay.hidden &&
+    overlay.dataset.label === label &&
+    overlay.dataset.detail === detail
+  )
+    return;
+  clearTimeout(matchTimer);
+  overlay.dataset.label = label;
+  overlay.dataset.detail = detail;
+  overlay.classList.toggle("searching", searching);
+  const title = document.createElement("strong");
+  title.textContent = label;
+  const sub = document.createElement("span");
+  sub.textContent = detail;
+  overlay.replaceChildren(title, sub);
+  overlay.hidden = false;
+  if (!searching)
+    matchTimer = setTimeout(() => {
+      overlay.hidden = true;
+    }, 900);
+}
+
+function rewind(change) {
+  const length = chess.history().length;
+  const next = Math.max(0, Math.min(length, (reviewing ?? length) + change));
+  reviewing = next === length ? null : next;
+  selected = null;
+  premove = null;
+  renderGame();
+}
+$("previousMove").onclick = () => rewind(-1);
+$("nextMove").onclick = () => rewind(1);
+
+function resetBoard(position = new Chess()) {
+  chess = position;
+  selected = lastMove = premove = localResult = localReason = puzzleStep = null;
+  reviewing = null;
+  flipped = false;
+  $("matchOverlay").hidden = true;
+}
+
+function playMoveSound(move) {
+  playSound(
+    chess.isCheckmate()
+      ? "mate"
+      : chess.isCheck()
+        ? "check"
+        : move?.captured
+          ? "capture"
+          : "move",
+  );
+}
+
+function touchSquare(square) {
+  if (
+    busy ||
+    launching ||
+    reviewing !== null ||
+    localResult ||
+    chess.isGameOver()
+  )
+    return;
+  const game = onlineGame();
+  if (mode === "online" && (!game?.b || game.result)) return;
+  if (mode === "computer" && chess.turn() === computerColor) return;
+  const own = game ? (game.w === currentUser() ? "w" : "b") : chess.turn();
+  const piece = chess.get(square);
+  if (piece?.color === own) {
+    selected = square;
+    premove = null;
+    renderGame();
+    return;
+  }
+  if (!selected) return;
+  const from = selected;
+  selected = null;
+  if (game && chess.turn() !== own) {
+    premove = { from, to: square, promotion: "q" };
+    renderGame();
+    return;
+  }
+  const candidates = chess
+    .moves({ square: from, verbose: true })
+    .filter((move) => move.to === square);
+  if (!candidates.length) {
+    renderGame();
+    return;
+  }
+  chooseMove(candidates);
+}
+
+async function chooseMove(candidates) {
+  busy = true;
+  try {
+    let move = candidates[0];
+    if (candidates.length > 1) {
+      const choice = await prompt("Piyodani almashtirish", "Donani tanlang.", [
+        ["Farzin", "q"],
+        ["Rux", "r"],
+        ["Fil", "b"],
+        ["Ot", "n"],
+      ]);
+      move = candidates.find((candidate) => candidate.promotion === choice);
+    }
+    if (move) await submitMove(move);
+  } catch (error) {
+    notice(error.message);
+  } finally {
+    busy = false;
+    renderGame();
+    if (liveDirty) refresh();
+  }
+}
+
+async function submitMove(move) {
+  if (mode === "online") {
+    const game = onlineGame();
+    ++networkGeneration;
+    apply(
+      await api("move", {
+        id: game.id,
+        from: move.from,
+        to: move.to,
+        promotion: move.promotion,
+        key: crypto.randomUUID(),
+      }),
+    );
+    return;
+  }
+  if (mode === "puzzle") {
+    puzzleMove(move);
+    return;
+  }
+  const clock = currentClock();
+  if (clock[chess.turn()] <= 0) return;
+  finishLocalMove(chess.move(move), clock);
+  if (mode === "computer" && !localResult) think();
+}
+
+function finishLocalMove(move, clock) {
+  localClock = clock;
+  localClock[move.color] += config.increment * 1000;
+  localAt = Date.now();
+  lastMove = move;
+  localResult = resultFor(chess);
+  localReason = chess.isCheckmate() ? "mate" : null;
+  playMoveSound(move);
+  renderGame();
+}
+
+function puzzleMove(move) {
+  const puzzle = puzzles[puzzleIndex];
+  const key = uci(move);
+  if (
+    puzzleStep
+      ? !puzzleStep.includes(key)
+      : !Object.hasOwn(puzzle.solutions, key)
+  ) {
+    notice("Bu yurish yechim emas. Yana urinib ko‘ring.");
+    return;
+  }
+  lastMove = chess.move(move);
+  if (chess.isCheckmate()) {
+    localResult = lastMove.color;
+    localReason = "mate";
+    solved.add(puzzleIndex);
+    localStorage.setItem("scPuzzlesV5", JSON.stringify([...solved]));
+    playSound("mate");
+    notice("To‘g‘ri! Mat topildi.");
+    return;
+  }
+  const branches = puzzle.solutions[key];
+  const reply = Object.keys(branches).sort(
+    (a, b) => branches[a].length - branches[b].length,
+  )[0];
+  lastMove = chess.move({
+    from: reply.slice(0, 2),
+    to: reply.slice(2, 4),
+    promotion: reply[4],
+  });
+  puzzleStep = branches[reply];
+  playMoveSound(lastMove);
+}
+
+$("board").onclick = (event) => {
+  const square = event.target.closest("[data-square]")?.dataset.square;
+  if (square) touchSquare(square);
+};
+$("board").onpointerdown = (event) => {
+  const square = event.target.closest("[data-square]")?.dataset.square;
+  dragFrom = square ? { square, x: event.clientX, y: event.clientY } : null;
+};
+document.addEventListener("pointerup", (event) => {
+  if (!dragFrom) return;
+  const { square, x, y } = dragFrom;
+  dragFrom = null;
+  if (Math.hypot(event.clientX - x, event.clientY - y) < 12) return;
+  const to = document
+    .elementFromPoint(event.clientX, event.clientY)
+    ?.closest("#board [data-square]")?.dataset.square;
+  if (!to || to === square) return;
+  const game = onlineGame();
+  const own = game ? (game.w === currentUser() ? "w" : "b") : chess.turn();
+  if (chess.get(square)?.color !== own) return;
+  selected = square;
+  touchSquare(to);
+});
+document.addEventListener("pointercancel", () => {
+  dragFrom = null;
+});
+
+function stopEngine() {
+  engine?.terminate();
+  engine = null;
+}
+
+function think() {
+  if (!engine) return;
+  engine.postMessage("setoption name Skill Level value " + $("level").value);
+  engine.postMessage("position fen " + chess.fen());
+  engine.postMessage("go movetime 700");
+}
+
+function startLocal(next, time) {
+  if (liveGame() || state?.waiting) {
+    notice("Faol onlayn partiya yoki qidiruv bor");
+    return;
+  }
+  stopEngine();
+  mode = next;
+  resetBoard();
+  config = time;
+  localClock = { w: time.minutes * 60_000, b: time.minutes * 60_000 };
+  localAt = Date.now();
+  show("game");
+  showOverlay(
+    next === "computer" ? "Siz · Stockfish" : "Oq · Qora",
+    time.minutes + "+" + time.increment,
+  );
+  if (next !== "computer") return;
+  try {
+    engine = new Worker("/stockfish.js");
+    engine.onerror = () => {
+      stopEngine();
+      notice("Stockfish yuklanmadi");
+    };
+    engine.onmessage = (event) => {
+      const line = String(event.data);
+      if (
+        !line.startsWith("bestmove ") ||
+        mode !== "computer" ||
+        localResult ||
+        chess.turn() !== computerColor
+      )
+        return;
+      const input = line.split(" ")[1];
+      const clock = currentClock();
+      if (clock[computerColor] <= 0) return;
+      try {
+        finishLocalMove(
+          chess.move({
+            from: input.slice(0, 2),
+            to: input.slice(2, 4),
+            promotion: input[4],
+          }),
+          clock,
+        );
+      } catch (error) {
+        notice(error.message);
+      }
+    };
+    engine.postMessage("uci");
+    engine.postMessage("isready");
+  } catch (error) {
+    notice(error.message);
+  }
+}
+
+for (const [id, next] of [
+  ["local", "local"],
+  ["computer", "computer"],
+]) {
+  $(id).onclick = () => {
+    try {
+      startLocal(next, readConfig());
+    } catch (error) {
+      notice(error.message);
+    }
+  };
+}
+
+function startPuzzle(index) {
+  if (liveGame() || state?.waiting) {
+    notice("Faol onlayn partiya yoki qidiruv bor");
+    return;
+  }
+  stopEngine();
+  mode = "puzzle";
+  puzzleIndex = index;
+  resetBoard(new Chess(puzzles[index].fen));
+  show("game");
+}
+
+function renderPuzzles() {
+  $("puzzleSummary").textContent =
+    solved.size +
+    "/" +
+    puzzles.length +
+    " yechildi · bir yoki ikki yurishda mat";
+  const groups = new Map();
+  puzzles.forEach((puzzle, index) => {
+    const label = index < 3 ? "Boshlang‘ich mashqlar" : puzzle.label;
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(index);
+  });
+  $("puzzlePath").replaceChildren(
+    ...[...groups].map(([label, indices]) => {
+      const group = document.createElement("section");
+      group.className = "panel puzzle-group";
+      const title = document.createElement("h2");
+      title.textContent = label;
+      const buttons = document.createElement("div");
+      buttons.className = "puzzle-grid";
+      for (const index of indices) {
+        const text = solved.has(index) ? "✓ " + (index + 1) : String(index + 1);
+        buttons.append(
+          makeButton(
+            text,
+            () => startPuzzle(index),
+            solved.has(index) ? "solved" : "",
+          ),
+        );
+      }
+      group.append(title, buttons);
+      return group;
+    }),
+  );
+}
+$("nextPuzzle").onclick = () =>
+  startPuzzle(
+    Math.max(
+      0,
+      puzzles.findIndex((_, index) => !solved.has(index)),
+    ),
+  );
+$("puzzleContinue").onclick = () => startPuzzle(puzzleIndex + 1);
+
+function renderCourses() {
+  $("lessons").replaceChildren(
+    ...lessons.map((course, index) => {
+      const button = makeButton(
+        "",
+        () => {
+          courseIndex = index;
+          slideIndex = 0;
+          renderSlide();
+          $("lessonDialog").showModal();
+        },
+        "course-card",
+      );
+      const title = document.createElement("strong");
+      title.textContent = course.title;
+      const subtitle = document.createElement("small");
+      subtitle.textContent =
+        course.slides.length +
+        " slayd" +
+        (completed.has(index) ? " · yakunlandi" : "");
+      const icon = pieceImage({
+        color: course.icon[0],
+        type: course.icon[1].toLowerCase(),
+      });
+      const text = document.createElement("span");
+      text.append(title, subtitle);
+      button.append(icon, text);
+      return button;
+    }),
+  );
+}
+function renderSlide() {
+  const course = lessons[courseIndex];
+  const [title, text, fen, highlights] = course.slides[slideIndex];
+  $("slideCounter").textContent =
+    course.title + " · " + (slideIndex + 1) + "/" + course.slides.length;
+  $("lessonTitle").textContent = title;
+  $("lessonText").textContent = text;
+  drawBoard($("lessonBoard"), fen ? new Chess(fen) : new Chess(), {
+    highlights,
+  });
+  $("previousSlide").disabled = slideIndex === 0;
+  $("nextSlide").textContent =
+    slideIndex === course.slides.length - 1 ? "Yakunlash" : "Keyingi";
+}
+$("previousSlide").onclick = () => {
+  slideIndex--;
+  renderSlide();
+};
+$("nextSlide").onclick = () => {
+  if (slideIndex < lessons[courseIndex].slides.length - 1) {
+    slideIndex++;
+    renderSlide();
+    return;
+  }
+  completed.add(courseIndex);
+  localStorage.setItem("scLessonsV5", JSON.stringify([...completed]));
+  $("lessonDialog").close();
+  renderCourses();
+};
+
+function row(title, detail, buttons = []) {
+  const element = document.createElement("div");
+  element.className = "listrow";
+  const heading = document.createElement("strong");
+  heading.textContent = title;
+  const description = document.createElement("small");
+  description.textContent = detail;
+  element.append(heading, description);
+  if (buttons.length) {
+    const controls = document.createElement("div");
+    controls.className = "row-actions";
+    controls.append(...buttons);
+    element.append(controls);
+  }
+  return element;
+}
+
+function flag(country) {
+  return /^[A-Z]{2}$/.test(country ?? "")
+    ? [...country]
+        .map((letter) =>
+          String.fromCodePoint(0x1f1e6 + letter.charCodeAt(0) - 65),
+        )
+        .join("")
+    : "";
+}
+
+function signedUser(person) {
+  return [
+    person.name,
+    flag(person.country),
+    person.handle ? "@" + person.handle : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+async function showProfile(person) {
+  const data = await mutate("playerProfile", { id: person.id });
+  if (!data?.player) return;
+  person = data.player;
+  const ratings = Object.entries(gameModes)
+    .map(([key, label]) => label + " " + (person.ratings[key] ?? "—"))
+    .join(" · ");
+  const text =
+    person.level +
+    "-daraja · " +
+    person.league +
+    " liga · " +
+    person.elo +
+    " ELO\n" +
+    ratings +
+    "\n" +
+    person.wins +
+    " g‘alaba · " +
+    person.draws +
+    " durang · " +
+    person.losses +
+    " mag‘lubiyat" +
+    "\n" +
+    person.friendsCount +
+    " do‘st · " +
+    person.views +
+    " profil ko‘rish" +
+    "\n" +
+    (person.awards?.length ? person.awards.join(" · ") : "Nishonlar hali yo‘q");
+  const friendship = state.friends.some((friend) => friend.id === person.id);
+  const choice = await prompt(
+    signedUser(person),
+    text,
+    person.id === currentUser()
+      ? []
+      : [
+          [
+            friendship ? "O‘yinga taklif" : "Do‘stlik so‘rovi",
+            friendship ? "invite" : "add",
+          ],
+        ],
+  );
+  if (choice === "add")
+    mutate("friendRequest", { id: person.id }, "Do‘stlik so‘rovi yuborildi");
+  if (choice === "invite") {
+    try {
+      launch("invite", { ...readConfig(), target: person.id });
+    } catch (error) {
+      notice(error.message);
+    }
+  }
+}
+
+$("editProfile").onclick = async () => {
+  if (!state?.me) return;
+  const name = await prompt(
+    "Profil nomi",
+    "Ismingizni kiriting. Bo‘sh qoldirilsa Telegram ismi ishlatiladi.",
+    [["Keyingi", "input"]],
+    state.me.name,
+  );
+  if (name === null) return;
+  const country = await prompt(
+    "Mamlakat bayrog‘i",
+    "Ikki harfli mamlakat kodi, masalan UZ. Ixtiyoriy.",
+    [["Saqlash", "input"]],
+    state.me.country ?? "",
+  );
+  if (country !== null)
+    mutate("editProfile", { name, country }, "Profil saqlandi");
+};
+function profileURL() {
+  return state?.botUsername && state?.me
+    ? "https://t.me/" + state.botUsername + "?start=profile_" + state.me.id
+    : null;
+}
+
+$("shareProfile").onclick = () => {
+  if (!state?.me) return;
+  const url = profileURL();
+  shareText(
+    url ??
+      "SaidChess’da profilimni toping. O‘yinchi ID: " +
+        state.me.id +
+        (state.me.handle ? " · @" + state.me.handle : ""),
+  );
+};
+
+$("profileQR").onclick = async () => {
+  const url = profileURL();
+  if (!url) return;
+  try {
+    $("profileQRImage").src = await toDataURL(url, { width: 235, margin: 3 });
+    $("profileQRDialog").showModal();
+  } catch (error) {
+    notice(error.message);
+  }
+};
+
+function friendRequestRow(person) {
+  return row(signedUser(person), "Do‘stlik so‘rovi", [
+    makeButton(
+      "Qabul qilish",
+      () => mutate("friendAccept", { id: person.id }, "Do‘st qo‘shildi"),
+      "primary",
+    ),
+    makeButton("Rad etish", () => mutate("friendDecline", { id: person.id })),
+  ]);
+}
+
+function updateCommunity(data) {
+  const person = data.me;
+  $("presence").hidden = false;
+  $("onlineCount").textContent = data.online;
+  $("playingCount").textContent = data.playing + " ta o‘ynamoqda";
+  const latest = data.lastFinished;
+  $("lastGame").hidden = !latest;
+  if (latest) {
+    const result =
+      latest.result === "draw"
+        ? "Durang"
+        : latest.result === latest.color
+          ? "G‘alaba"
+          : "Mag‘lubiyat";
+    const rating = latest.rating;
+    const delta = rating?.delta[latest.color];
+    const signed =
+      delta == null
+        ? ""
+        : " · " +
+          (delta > 0 ? "+" : "") +
+          delta +
+          " " +
+          gameModes[rating.format];
+    const summary =
+      result + (latest.opponent ? " · " + latest.opponent : "") + signed;
+    $("lastGameSummary").textContent = summary;
+    $("lastGameDetails").onclick = () => {
+      const seconds = (color) => Math.ceil((latest.clock?.[color] ?? 0) / 1000);
+      const detail =
+        resultMessage(latest.result, latest.reason) +
+        "\n" +
+        latest.moves +
+        " yarim yurish · Oqda " +
+        seconds("w") +
+        " s, qorada " +
+        seconds("b") +
+        " s qoldi.";
+      const score = rating
+        ? "\n" +
+          gameModes[rating.format] +
+          " " +
+          rating.before[latest.color] +
+          " → " +
+          rating.after[latest.color] +
+          ". Kutilgan natija " +
+          Math.round(rating.expected[latest.color] * 100) +
+          "% · K=" +
+          rating.factor +
+          "."
+        : latest.rated
+          ? "\nBu partiya avvalgi reyting tizimida hisoblangan."
+          : "\nDo‘stlik partiyasi reytingga ta’sir qilmaydi.";
+      prompt("Natija tafsilotlari", detail + score);
+    };
+  }
+  $("resume").hidden = !((data.game && !data.game.result) || data.waiting);
+  $("resume").textContent = data.waiting
+    ? "Qidiruvga qaytish"
+    : data.game?.b
+      ? "Faol partiyaga qaytish"
+      : "Taklifga qaytish";
+  $("editProfile").disabled = false;
+  $("shareProfile").disabled = false;
+  $("profileQR").hidden = !data.botUsername;
+  $("profileName").textContent = [person.name, flag(person.country)]
+    .filter(Boolean)
+    .join(" ");
+  $("profileActivity").hidden = false;
+  $("profileActivity").replaceChildren(
+    row("Liga", person.league),
+    row("Ketma-ket kunlar", String(person.streak)),
+    row("Yechilgan masala", String(solved.size)),
+  );
+  $("profileStats").textContent = person.handle
+    ? "@" + person.handle
+    : person.online
+      ? "Onlayn"
+      : "SaidChess shaxmatchisi";
+  $("profileLevel").textContent = person.level + "-daraja";
+  $("friendCount").textContent =
+    person.friendsCount + " do‘st · " + person.views + " profil ko‘rish";
+  $("joinedOn").textContent = person.joined
+    ? formatDate.format(person.joined)
+    : "";
+  $("rating").textContent = person.elo;
+  $("played").textContent = person.played;
+  $("records").textContent =
+    person.wins +
+    " g‘alaba · " +
+    person.draws +
+    " durang · " +
+    person.losses +
+    " mag‘lubiyat";
+  $("ratingsByTime").replaceChildren(
+    ...Object.entries(gameModes).map(([key, label]) =>
+      row(label, String(person.ratings[key] ?? "—")),
+    ),
+  );
+  $("awards").replaceChildren(
+    ...(person.awards.length
+      ? person.awards.map((award) => {
+          const badge = document.createElement("span");
+          badge.textContent = award;
+          return badge;
+        })
+      : ["Hali nishonlar yo‘q"]),
+  );
+  $("homeRequests").hidden = !data.requests.length && !data.challenges?.length;
+  $("homeRequests").querySelector("h2").textContent = data.challenges?.length
+    ? "Takliflar"
+    : "Do‘stlik so‘rovlari";
+  const challenges = (data.challenges ?? []).map((challenge) =>
+    row(
+      challenge.name,
+      challenge.minutes + "+" + challenge.increment + " · Do‘stlik partiyasi",
+      [
+        makeButton(
+          "O‘ynash",
+          () => launch("join", { id: challenge.code }),
+          "primary",
+        ),
+        makeButton("Rad etish", () =>
+          mutate("declineChallenge", { id: challenge.id }),
+        ),
+      ],
+    ),
+  );
+  $("homeRequestList").replaceChildren(
+    ...challenges,
+    ...data.requests.map(friendRequestRow),
+  );
+  $("friendRequests").replaceChildren(...data.requests.map(friendRequestRow));
+  $("friends").replaceChildren(
+    ...data.friends.map((friend) =>
+      row(
+        signedUser(friend),
+        (friend.online ? "Onlayn" : "Oflayn") + " · " + friend.elo,
+        [
+          makeButton("Profil", () => showProfile(friend)),
+          makeButton("O‘yinga taklif", () => {
+            try {
+              launch("invite", { ...readConfig(), target: friend.id });
+            } catch (error) {
+              notice(error.message);
+            }
+          }),
+          makeButton("O‘chirish", async () => {
+            if (
+              await prompt("Do‘stni o‘chirish", signedUser(friend), [
+                ["O‘chirish", true],
+              ])
+            )
+              mutate("friendRemove", { id: friend.id });
+          }),
+        ],
+      ),
+    ),
+  );
+  $("leaders").replaceChildren(
+    ...data.leaders.map((leader, index) =>
+      row(index + 1 + ". " + signedUser(leader), String(leader.elo), [
+        makeButton("Profil", () => showProfile(leader)),
+      ]),
+    ),
+  );
+  $("tour").replaceChildren(
+    ...data.tournaments.map((tournament) => {
+      const buttons = [];
+      if (!tournament.round) {
+        if (tournament.owner === person.id)
+          buttons.push(
+            makeButton(
+              "Boshlash",
+              () => mutate("startTournament", { id: tournament.id }),
+              "primary",
+            ),
+          );
+        else if (!tournament.players.includes(person.id))
+          buttons.push(
+            makeButton("Qo‘shilish", () =>
+              mutate("joinTournament", { id: tournament.id }),
+            ),
+          );
+      }
+      const details = tournament.done
+        ? tournament.pendingReports
+          ? "Halollik tekshiruvida"
+          : "Yakunlandi"
+        : tournament.round
+          ? tournament.round +
+            "/" +
+            (tournament.schedule?.length ?? 1) +
+            " raund"
+          : "Ro‘yxat ochiq";
+      const card = row(
+        tournament.name,
+        details +
+          " · " +
+          tournament.players.length +
+          "/8 · " +
+          tournament.prize,
+        buttons,
+      );
+      for (const player of tournament.standings) {
+        const standing = document.createElement("small");
+        standing.textContent =
+          player.name +
+          " · " +
+          player.points +
+          " ball" +
+          (tournament.winners.includes(player.id) ? " · Chempion" : "");
+        card.append(standing);
+      }
+      return card;
+    }),
+  );
+  $("reviews").replaceChildren(
+    ...data.reports.map((report) =>
+      row("Halollik bo‘yicha xabar", report.reason || "Sabab kiritilmagan", [
+        makeButton("PGNni ko‘rish", async () => {
+          try {
+            const result = await api("reviewGame", { id: report.key });
+            await navigator.clipboard.writeText(result.pgn);
+            notice("Tekshiruv uchun PGN nusxalandi");
+          } catch (error) {
+            notice(error.message);
+          }
+        }),
+        makeButton("Rad etish", () => review(report, "dismissed")),
+        makeButton("Diskvalifikatsiya", () => review(report, "confirmed")),
+      ]),
+    ),
+  );
+}
+
+async function review(report, verdict) {
+  if (
+    await prompt("Xabarni tekshirish", report.reason || "Sabab kiritilmagan", [
+      ["Tasdiqlash", true],
+    ])
+  )
+    mutate("reviewReport", { id: report.key, verdict });
+}
+
+function communityHash(data) {
+  return JSON.stringify([
+    data.me,
+    data.lastFinished,
+    data.online,
+    data.playing,
+    data.waiting,
+    data.game?.id,
+    data.game?.result,
+    data.game?.b,
+    data.requests,
+    data.friends,
+    data.challenges,
+    data.leaders,
+    data.tournaments,
+    data.reports,
+  ]);
+}
+
+function gameHash(game) {
+  return game
+    ? JSON.stringify([
+        game.id,
+        game.b,
+        game.result,
+        game.drawOffer,
+        game.rematchOffer,
+        game.moves.length,
+      ])
+    : "";
+}
+
+function loadOnlinePosition(game) {
+  const history = new Chess();
+  for (const move of game.moves) history.move(move);
+  chess = history;
+  lastMove = chess.history({ verbose: true }).at(-1);
+}
+
+function apply(data, force = false) {
+  const previous = state;
+  const old = previous?.game;
+  state = data;
+  const game = data.game;
+  if (data !== previous) serverAt = Date.now();
+  if (!previous || communityHash(previous) !== communityHash(data))
+    updateCommunity(data);
+  const started = game?.b && !game.result && (!old?.b || old.id !== game.id);
+  if (started && (mode === "online" || page === "tournaments")) {
+    stopEngine();
+    mode = "online";
+    resetBoard();
+  }
+  if (mode === "online" && game) {
+    const change =
+      game.id !== old?.id || game.moves.length !== old?.moves?.length;
+    if (force || change || started) {
+      loadOnlinePosition(game);
+      if (force || started || game.id !== old?.id) {
+        flipped = game.b === currentUser();
+        reviewing = null;
+      }
+      if (change) selected = null;
+      if (change && !force && lastMove && old?.id === game.id)
+        playMoveSound(lastMove);
+    }
+    if (
+      game.result &&
+      !old?.result &&
+      game.id === old?.id &&
+      !(change && lastMove && game.reason === "mate")
+    )
+      playSound("end");
+  }
+  if (started && mode === "online" && !launching) {
+    show("game");
+    showOverlay(
+      game.names.w + " · " + game.names.b,
+      game.minutes + "+" + game.increment,
+    );
+  }
+  if (
+    mode === "online" &&
+    page === "game" &&
+    (force ||
+      gameHash(old) !== gameHash(game) ||
+      previous?.waiting !== data.waiting)
+  )
+    renderGame();
+  renderChat();
+  if (
+    premove &&
+    game?.b &&
+    !game.result &&
+    game[chess.turn()] === currentUser() &&
+    !busy
+  ) {
+    const chosen = premove;
+    premove = null;
+    const candidate = chess
+      .moves({ square: chosen.from, verbose: true })
+      .find(
+        (move) =>
+          move.to === chosen.to &&
+          (!move.promotion || move.promotion === chosen.promotion),
+      );
+    if (candidate) chooseMove([candidate]);
+    else renderGame();
+  }
+}
+
+async function mutate(action, body, success) {
+  if (netBusy || busy) return;
+  netBusy = true;
+  ++networkGeneration;
+  try {
+    const data = await api(action, body);
+    apply(data);
+    if (success) notice(success);
+    return data;
+  } catch (error) {
+    notice(
+      error.name === "TimeoutError"
+        ? "Server javobi kechikdi. Holat qayta tekshirilmoqda."
+        : error.message,
+    );
+  } finally {
+    netBusy = false;
+    if (liveDirty) refresh();
+  }
+}
+
+async function launch(action, body) {
+  if (netBusy || busy) return;
+  if (!tg?.initData) {
+    notice("Onlayn o‘ynash uchun SaidChess’ni Telegram orqali oching");
+    return;
+  }
+  stopEngine();
+  const oldPage = page;
+  launching = true;
+  mode = "online";
+  resetBoard();
+  show("game");
+  const data = await mutate(action, body);
+  launching = false;
+  if (!data) {
+    if ((state?.game && !state.game.result) || state?.waiting) {
+      apply(state, true);
+      return;
+    }
+    mode = "local";
+    show(oldPage);
+    return;
+  }
+  apply(data, true);
+  if (data.game?.b && !data.game.result)
+    showOverlay(
+      data.game.names.w + " · " + data.game.names.b,
+      data.game.minutes + "+" + data.game.increment,
+    );
+  if (action === "invite" && data.inviteCode)
+    shareInvite(data.inviteCode, Boolean(body?.target));
+}
+
+async function shareText(text) {
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: "SaidChess", text });
+      return;
+    } catch (error) {
+      if (error.name === "AbortError") return;
+    }
+  }
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      notice("Nusxalandi");
+      return;
+    } catch {}
+  }
+  await prompt("Ulashish", text, [], text);
+}
+
+async function shareInvite(code, targeted) {
+  const result = await prompt(
+    "Taklif kodi",
+    code + (targeted ? " · Do‘stingizga bildirishnoma yuborildi." : ""),
+    [["Nusxalash yoki ulashish", "share"]],
+  );
+  if (result === "share")
+    await shareText("SaidChess partiyasiga qo‘shiling. Taklif kodi: " + code);
+}
+
+$("resume").onclick = () => {
+  stopEngine();
+  mode = "online";
+  resetBoard();
+  show("game");
+  apply(state, true);
+  if (state?.game?.code && !state.game.b)
+    shareInvite(state.game.code, Boolean(state.game.target));
+  refresh();
+};
+for (const [id, action] of [
+  ["online", "queue"],
+  ["invite", "invite"],
+]) {
+  $(id).onclick = () => {
+    try {
+      launch(action, readConfig());
+    } catch (error) {
+      notice(error.message);
+    }
+  };
+}
+$("join").onclick = async () => {
+  const code = await prompt(
+    "Taklif kodi",
+    "Do‘stingiz yuborgan 6 xonali kodni kiriting.",
+    [["Qo‘shilish", "input"]],
+    "",
+  );
+  if (!code) return;
+  if (!/^\d{6}$/.test(code)) {
+    notice("6 xonali kodni kiriting");
+    return;
+  }
+  launch("join", { id: code });
+};
+$("cancel").onclick = async () => {
+  const data = await mutate("cancel");
+  if (!data) return;
+  if (data.game?.b && !data.game.result) return;
+  mode = "local";
+  show("play");
+};
+$("create").onclick = async () => {
+  const name = await prompt(
+    "Turnir yaratish",
+    "2–8 o‘yinchi · 5+2 · barcha raqiblar bilan bittadan partiya",
+    [["Yaratish", "input"]],
+    "SaidChess Cup",
+  );
+  if (name) mutate("createTournament", { name });
+};
+$("friendSearch").onsubmit = async (event) => {
+  event.preventDefault();
+  const data = await mutate("findPlayer", { query: $("friendQuery").value });
+  if (!data) return;
+  $("friendResults").replaceChildren(
+    ...(data.players.length
+      ? data.players.map((person) =>
+          row(
+            signedUser(person),
+            (person.online ? "Onlayn" : "Oflayn") + " · " + person.elo,
+            [
+              makeButton("Profil", () => showProfile(person)),
+              makeButton("Do‘stlik so‘rovi", () =>
+                mutate("friendRequest", { id: person.id }, "So‘rov yuborildi"),
+              ),
+            ],
+          ),
+        )
+      : ["O‘yinchi topilmadi"]),
+  );
+};
+
+function gameAction(action, body, success) {
+  const game = onlineGame();
+  if (game) return mutate(action, { ...body, id: game.id }, success);
+}
+
+$("gameMenuButton").onclick = () => {
+  $("actionMenu").showModal();
+};
+$("flip").onclick = () => {
+  flipped = !flipped;
+  renderGame();
+  $("actionMenu").close();
+};
+$("draw").onclick = () => {
+  $("actionMenu").close();
+  gameAction("drawOffer", {}, "Durang taklifi yuborildi");
+};
+$("abort").onclick = async () => {
+  $("actionMenu").close();
+  if (
+    await prompt(
+      "Partiyani bekor qilish",
+      "Natija reytingga ta’sir qilmaydi.",
+      [["Tasdiqlash", true]],
+    )
+  )
+    gameAction("abort");
+};
+$("resign").onclick = async () => {
+  $("actionMenu").close();
+  if (
+    !(await prompt("Taslim bo‘lish", "Partiya mag‘lubiyat bilan yakunlanadi.", [
+      ["Tasdiqlash", true],
+    ]))
+  )
+    return;
+  if (mode === "online") gameAction("resign");
+  else if (!localResult) {
+    localClock = currentClock();
+    localResult = mode === "computer" ? computerColor : opposite(chess.turn());
+    localReason = "resign";
+    stopEngine();
+    playSound("end");
+    renderGame();
+  }
+};
+$("shareGame").onclick = async () => {
+  $("actionMenu").close();
+  const game = onlineGame();
+  const snapshot = new Chess();
+  if (game) {
+    snapshot.setHeader("Event", "SaidChess");
+    snapshot.setHeader("White", game.names.w.replace(/["\r\n]/g, ""));
+    snapshot.setHeader("Black", game.names.b.replace(/["\r\n]/g, ""));
+    snapshot.setHeader(
+      "Result",
+      { w: "1-0", b: "0-1", draw: "1/2-1/2" }[game.result] ?? "*",
+    );
+    for (const move of game.moves) snapshot.move(move);
+  }
+  await shareText(game ? snapshot.pgn() : chess.pgn());
+};
+$("report").onclick = async () => {
+  $("actionMenu").close();
+  const reason = await prompt(
+    "Halollik bo‘yicha xabar",
+    "Turnirdagi holatni qisqacha yozing.",
+    [["Yuborish", "input"]],
+    "",
+  );
+  if (reason) gameAction("report", { reason }, "Xabar moderatorga yuborildi");
+};
+$("rematch").onclick = () => {
+  if (mode === "online") gameAction("rematch", {}, "Revansh amali yuborildi");
+  else startLocal(mode, config);
+};
+
+function renderChat() {
+  if (!$("chatDialog").open) return;
+  const game = onlineGame();
+  const messages = game?.chat ?? [];
+  const signature = JSON.stringify([game?.id, messages]);
+  if (signature === chatSignature) return;
+  chatSignature = signature;
+  const log = $("chatLog");
+  log.replaceChildren(
+    ...(messages.length
+      ? messages.map((message) => {
+          const entry = document.createElement("p");
+          entry.className = message.by === currentUser() ? "mine" : "";
+          entry.textContent =
+            (message.by === currentUser()
+              ? "Siz"
+              : game.names[message.by === game.w ? "w" : "b"]) +
+            ": " +
+            message.message;
+          return entry;
+        })
+      : ["Hozircha xabar yo‘q"]),
+  );
+  log.scrollTop = log.scrollHeight;
+}
+$("gameChat").onclick = () => {
+  $("chatDialog").showModal();
+  renderChat();
+};
+$("chatForm").onsubmit = async (event) => {
+  event.preventDefault();
+  const field = $("chatMessage");
+  if (!field.value.trim()) return;
+  if (
+    await gameAction("chat", {
+      message: field.value.trim(),
+      key: crypto.randomUUID(),
+    })
+  ) {
+    field.value = "";
+    field.focus();
+  }
+};
+
+async function refresh() {
+  if (!tg?.initData || polling || netBusy || busy || document.hidden) return;
+  const generation = networkGeneration;
+  liveDirty = false;
+  lastPoll = performance.now();
+  polling = true;
+  try {
+    const fresh = await api("state");
+    if (generation === networkGeneration && !netBusy && !busy) {
+      apply(fresh);
+      const player = new URLSearchParams(location.search).get("player");
+      if (player && /^\d{1,18}$/.test(player)) {
+        const url = new URL(location.href);
+        url.searchParams.delete("player");
+        history.replaceState(null, "", url);
+        showProfile({ id: player });
+      }
+    }
+  } catch (error) {
+    if (page === "game" && mode === "online")
+      notice(
+        error.name === "TimeoutError"
+          ? "Ulanish qayta tekshirilmoqda…"
+          : error.message,
+      );
+  } finally {
+    polling = false;
+    if (liveDirty) queueMicrotask(refresh);
+  }
+}
+
+setInterval(() => {
+  if (page === "game") renderClocks();
+}, 200);
+function connectLive() {
+  if (
+    !tg?.initData ||
+    document.hidden ||
+    liveSocket ||
+    Date.now() < liveRetryAt
+  )
+    return;
+  try {
+    const url = new URL("/live", location.href);
+    url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    const encoded = btoa(tg.initData)
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+    const socket = new WebSocket(url, ["saidchess", "init." + encoded]);
+    liveSocket = socket;
+    const timeout = setTimeout(() => {
+      if (socket.readyState === WebSocket.CONNECTING) socket.close();
+    }, 8000);
+    socket.onopen = () => {
+      clearTimeout(timeout);
+      liveDirty = true;
+      refresh();
+    };
+    socket.onmessage = () => {
+      liveDirty = true;
+      refresh();
+    };
+    socket.onerror = () => socket.close();
+    socket.onclose = () => {
+      clearTimeout(timeout);
+      if (liveSocket === socket) liveSocket = null;
+      liveRetryAt = Date.now() + 8000;
+    };
+  } catch {
+    liveRetryAt = Date.now() + 8000;
+  }
+}
+
+setInterval(() => {
+  connectLive();
+  const fast =
+    liveSocket?.readyState !== WebSocket.OPEN &&
+    (state?.waiting || (mode === "online" && page === "game"));
+  if (performance.now() - lastPoll >= (fast ? 1000 : 12_000)) refresh();
+}, 850);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    connectLive();
+    refresh();
+  }
+});
+window.addEventListener("online", () => {
+  connectLive();
+  refresh();
+});
+
+const intro = $("intro");
+if (
+  matchMedia("(prefers-reduced-motion: reduce)").matches ||
+  sessionStorage.getItem("scIntro")
+)
+  intro.remove();
+else {
+  sessionStorage.setItem("scIntro", "1");
+  setTimeout(() => intro.remove(), 1250);
+}
+renderCourses();
+show("home");
+connectLive();
+refresh();

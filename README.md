@@ -1,3 +1,29 @@
-# SaidChess 4.0 — Walnut
-Upload public/, src/, test/, scripts/, package.json and wrangler.jsonc preserving paths. Keep Cloudflare build `npm test && npm run build` and deploy `npx wrangler deploy`. Existing ARENA binding and BOT_TOKEN secret stay in place. Do not upload secrets. For /start, use the separately supplied SaidChess_Bot_Setup.bat on Windows after successful deploy; enter token locally. It registers the /telegram webhook with a secret derived from the token (if WEBHOOK_SECRET already exists in Cloudflare, remove it or set it to the same SHA-256 hex). Menu button remains configured. No background PC process required.
-Features: dedicated mobile pages, custom time and increment, 6-digit invites, random matching among active queued users with matching time, draw and rematch offers, resign, sounds, SVG pieces, three mate-in-one puzzles, five text lessons, aggregate ELO profile, basic one-round tournaments. Existing games/database retained; no schema migration. No claim of full Chess.com equivalence, separate time-control ratings, anti-cheat, large-scale architecture, or 100k concurrent users. Single Durable Object and 3s polling are MVP limits. Free tier quotas apply. Test in two Telegram accounts, including refresh/reconnect, offers, time, stockfish, webhook and rating before public rollout. Local progress stored on device. Webhook script is optional for existing menu but required for /start response.
+# SaidChess 5.0 — Walnut
+
+## Ishga tushirish
+
+Node.js 22.13 yoki yangirog‘i bilan mavjud repo ichida quyidagi buyruqlarni bajaring.
+
+```sh
+npm install
+npm test
+npm run build
+```
+
+Cloudflare Workers Builds uchun build buyrug‘i `npm test && npm run build`, deploy buyrug‘i `npx wrangler deploy`. Yangilangan fayllar repo ildizida va avvalgi papkalarida turishi kerak. Asosiy kirish nuqtalari `src/worker.js` va `public/index.html`. Worker nomi, `ARENA` binding’i, `v1` migratsiyasi va `BOT_TOKEN` siri mavjud sozlamalarga mos. Birinchi ishga tushishda eski partiyalar, profillar va turnirlar SQLite jadvallariga ko‘chiriladi. Migratsiyadan keyingi o‘yinlarni saqlash uchun eski versiyaga qaytishdan oldin SQLite ma’lumotlarini hisobga oling.
+
+- `MODERATOR_IDS` ga turnir xabarlarini tekshiradigan Telegram ID’larni vergul bilan yozing. Moderator tekshiruvga PGN va yurishlardagi soat ma’lumotini oladi. Xabar tekshirilguncha turnir nishoni ushlab turiladi.
+- To‘liq Telegram profil havolasi uchun `BOT_USERNAME` ga botning `@` belgisiz username’ini saqlang. Bu qiymat kiritilmasa profil ID orqali qidiriladi.
+- Avvalgi webhook ishlayotgan bo‘lsa, qayta sozlash talab qilinmaydi. Mavjud `WEBHOOK_SECRET` qiymati amaldagi Telegram webhook’iga mos bo‘lishi kerak.
+
+## O‘yin va reyting
+
+- Onlayn navbat bir xil daqiqa va qo‘shimcha soniya bo‘yicha ishlaydi. WebSocket yurish va chatni kelishi bilan yangilaydi. Aloqa uzilsa ilova server holatini interval bilan tekshiradi. Do‘stlik taklifi kodi 24 soat amal qiladi. Do‘stlik partiyasi reytingsiz.
+- Bullet, Blits va Rapid alohida hisoblanadi. Hisob har bir tomon uchun `Δ = round(K × (S − E))` tamoyiliga asoslanadi, ikki tomonning o‘zgarishi teng va qarama-qarshi. `E = 1 / (1 + 10^((Raqib − Siz) / 400))`. Mat, vaqt tugashi, taslim va partiya uzunligi K ga ta’sir qiladi. O‘yin natijasida eski va yangi reyting, K hamda kutilgan natija ko‘rsatiladi. Umumiy tarixiy Elo alohida davom etadi.
+- Turnirda 2–8 o‘yinchi, 5+2, har raqibga bittadan partiya. G‘alaba 1 ball, durang 0,5 ball. Ball teng bo‘lsa g‘alabalar soni qo‘llanadi. Ikkalasi ham teng bo‘lsa chempionlik bo‘linadi.
+- Turnir sovrini SaidChess chempioni nishoni. Server yurish, navbat, soat va natijani tekshiradi. Tashqi engine bo‘yicha xabarni moderator ko‘rib chiqadi. Reytingli natijalar, turnir holati va chat serverda, dars hamda masala progressi qurilmada saqlanadi.
+- Chess.js partiya qoidalarini tekshiradi. Standart Bullet va oldindan yurish mavjud. Taxta chetidan qaytadigan Billiard Chess varianti alohida qoida turidir.
+
+## Tekshiruv
+
+`npm test` reyting, mat, soat, parallel taklifga ulanish, SQLite’dan tiklanish, do‘stlik, turnir va barcha masalalar yechimini tekshiradi. Cloudflare’da yangilagach, ikkita haqiqiy Telegram akkauntida menyudan kirish, taklif kodi va raqib qidiruvini sinang.

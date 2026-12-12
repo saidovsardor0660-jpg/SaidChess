@@ -1,9 +1,330 @@
-<!doctype html><html lang="uz"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>SaidChess</title><script src="https://telegram.org/js/telegram-web-app.js"></script><link rel="stylesheet" href="/style.css"></head><body><div id="app"><header><button id="back" class="icon" hidden>‹</button><strong id="title">♞ SaidChess</strong><button id="sound" class="icon" aria-label="Ovoz">♫</button></header><div id="notice" role="status"></div><main>
-<section id="home" class="page"><div class="hero"><div class="hero-piece"><img src="/pieces/wN.svg" alt=""></div><small>SAIDCHESS • WALNUT</small><h1>Har yurish — yangi imkoniyat.</h1><p>O‘ynang, o‘rganing va mahoratingizni oshiring.</p></div><button class="primary big" data-page="play">♟ O‘ynash</button><div class="tiles"><button data-page="puzzles">◇ Masalalar<small>Matni toping</small></button><button data-page="learn">♜ O‘rganish<small>Asosiy darslar</small></button><button data-page="tournaments">🏆 Turnirlar<small>Musobaqalar</small></button><button data-page="profile">★ Profil<small>Reyting va natijalar</small></button></div><button id="resume" hidden>Faol o‘yinga qaytish</button></section>
-<section id="play" class="page" hidden><div class="section-hero"><img src="/pieces/wP.svg" alt=""><h1>O‘ynash</h1></div><div class="panel"><label>Vaqt nazorati<select id="preset"><option value="1,0">Bullet • 1+0</option><option value="3,2">Blitz • 3+2</option><option value="5,0">Blitz • 5+0</option><option value="10,0" selected>Rapid • 10+0</option><option value="15,10">Rapid • 15+10</option><option value="custom">Maxsus vaqt</option></select></label><div class="two" id="custom" hidden><label>Daqiqa<input id="minutes" type="number" min="1" max="180" value="10"></label><label>Qo‘shimcha soniya<input id="increment" type="number" min="0" max="60" value="0"></label></div></div><button class="primary big" id="online">Online raqib topish</button><button id="invite">♟ Do‘stga taklif</button><button id="join"># Taklif kodini kiritish</button><button data-page="tournaments">🏆 Turnirlar</button><div class="panel"><label>Kompyuter darajasi<select id="level"><option value="1">Oson</option><option value="8">O‘rta</option><option value="16">Qiyin</option></select></label><button id="computer">Kompyuter bilan</button></div><button id="local">Bir qurilmada o‘ynash</button></section>
-<section id="game" class="page" hidden><div id="gameLayout"><div class="player"><div class="avatar" id="opAvatar">♚</div><div class="identity"><strong id="opponent">Raqib</strong><small id="opRating"></small></div><div id="opClock" class="clock">10:00</div></div><div id="board" aria-label="Shaxmat taxtasi"></div><div class="player"><div class="avatar" id="myAvatar">♔</div><div class="identity"><strong id="player">Siz</strong><small id="myRating"></small></div><div id="myClock" class="clock">10:00</div></div><div id="status" role="status"></div><div id="moves"></div><div class="game-actions"><button id="resign">⚑<small>Taslim</small></button><button id="draw">½<small>Durang</small></button><button id="flip">↻<small>Aylantirish</small></button><button id="rematch">↺<small>Revansh</small></button></div><div id="offer" class="panel" hidden><strong id="offerText"></strong><div class="two"><button id="accept" class="primary">Qabul qilish</button><button id="decline">Rad etish</button></div></div><button id="cancel" hidden>Qidiruvni bekor qilish</button></div></section>
-<section id="puzzles" class="page" hidden><h1>Masalalar yo‘li</h1><p>Matni bir yurishda toping.</p><div id="puzzlePath"></div><button id="nextPuzzle" class="primary big">Masala yechish</button></section>
-<section id="learn" class="page" hidden><h1>Shaxmat maktabi</h1><p>Asoslardan boshlang.</p><div id="lessons"></div></section>
-<section id="profile" class="page" hidden><div class="hero"><div class="hero-piece"><img src="/pieces/wK.svg" alt=""></div><h1 id="profileName">Mehmon</h1><p id="profileStats">Telegram orqali profilingizni oching.</p></div><div class="tiles"><div class="panel"><small>Umumiy ELO</small><h2 id="rating">—</h2></div><div class="panel"><small>Reytingli o‘yinlar</small><h2 id="played">—</h2></div></div><h2>Liderlar</h2><div id="leaders"></div></section>
-<section id="tournaments" class="page" hidden><h1>Turnirlar</h1><button id="create" class="primary">Turnir yaratish</button><div id="tour"></div></section>
-</main><nav id="nav"><button data-page="home">⌂<small>Bosh</small></button><button data-page="puzzles">◇<small>Masalalar</small></button><button data-page="learn">♜<small>Ta’lim</small></button><button data-page="tournaments">♛<small>Turnir</small></button><button data-page="profile">♟<small>Profil</small></button></nav></div><dialog id="modal"><h2 id="modalTitle"></h2><p id="modalText"></p><input id="modalInput" hidden><div id="modalChoices" class="two"></div><button id="modalClose">Yopish</button></dialog><script type="module" src="/app.js"></script></body></html>
+<!doctype html>
+<html lang="uz">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>SaidChess</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <div id="intro" class="intro" aria-hidden="true">
+      <img class="intro-scene" src="/intro-walnut.svg" alt="" />
+      <strong>SaidChess</strong>
+    </div>
+    <div id="app">
+      <header>
+        <button id="back" class="icon" hidden>‹</button
+        ><strong id="title">♞ SaidChess</strong
+        ><button id="sound" class="icon" aria-label="Ovoz">♫</button>
+      </header>
+      <div id="notice" role="status"></div>
+      <main>
+        <section id="home" class="page">
+          <div class="hero">
+            <div class="hero-top">
+              <div class="hero-piece"><img src="/pieces/wN.svg" alt="" /></div>
+              <div class="presence" id="presence" hidden>
+                <strong
+                  ><span class="online-dot"></span
+                  ><span id="onlineCount">—</span> onlayn</strong
+                >
+                <small id="playingCount"></small>
+              </div>
+            </div>
+            <small>SAIDCHESS • WALNUT</small>
+            <h1>Har yurish — yangi imkoniyat.</h1>
+            <p>O‘ynang, o‘rganing va mahoratingizni oshiring.</p>
+          </div>
+          <button class="primary big" data-page="play">♟ O‘ynash</button>
+          <div class="tiles">
+            <button data-page="puzzles">
+              ◇ Masalalar<small>Matni toping</small></button
+            ><button data-page="learn">
+              ♜ O‘rganish<small>Asosiy darslar</small></button
+            ><button data-page="tournaments">
+              🏆 Turnirlar<small>Musobaqalar</small></button
+            ><button data-page="profile">
+              ★ Profil<small>Reyting va natijalar</small>
+            </button>
+          </div>
+          <button id="resume" hidden>Faol o‘yinga qaytish</button>
+          <div class="panel" id="lastGame" hidden>
+            <h2>So‘nggi partiya</h2>
+            <p id="lastGameSummary"></p>
+            <button id="lastGameDetails">Natija tafsilotlari</button>
+          </div>
+          <div class="panel" id="homeRequests" hidden>
+            <h2>Do‘stlik so‘rovlari</h2>
+            <div id="homeRequestList" class="stack"></div>
+          </div>
+        </section>
+        <section id="play" class="page" hidden>
+          <div class="section-hero">
+            <img src="/pieces/wP.svg" alt="" />
+            <h1>O‘ynash</h1>
+          </div>
+          <div class="panel">
+            <label
+              >Vaqt nazorati<select id="preset">
+                <option value="1,0">Bullet • 1+0</option>
+                <option value="2,1">Bullet • 2+1</option>
+                <option value="3,2">Blitz • 3+2</option>
+                <option value="5,0">Blitz • 5+0</option>
+                <option value="10,0" selected>Rapid • 10+0</option>
+                <option value="15,10">Rapid • 15+10</option>
+                <option value="custom">Maxsus vaqt</option>
+              </select></label
+            >
+            <div class="two" id="custom" hidden>
+              <label
+                >Daqiqa<input
+                  id="minutes"
+                  type="number"
+                  min="1"
+                  max="180"
+                  value="10" /></label
+              ><label
+                >Qo‘shimcha soniya<input
+                  id="increment"
+                  type="number"
+                  min="0"
+                  max="60"
+                  value="0"
+              /></label>
+            </div>
+          </div>
+          <button class="primary big" id="online">Online raqib topish</button
+          ><button id="invite">♟ Do‘stga taklif</button
+          ><button id="join"># Taklif kodini kiritish</button
+          ><button data-page="tournaments">🏆 Turnirlar</button>
+          <div class="panel">
+            <label
+              >Kompyuter darajasi<select id="level">
+                <option value="1">Oson</option>
+                <option value="8">O‘rta</option>
+                <option value="16">Qiyin</option>
+              </select></label
+            ><button id="computer">Kompyuter bilan</button>
+          </div>
+          <button id="local">Bir qurilmada o‘ynash</button>
+        </section>
+        <section id="game" class="page" hidden>
+          <div id="gameLayout">
+            <div class="player">
+              <div class="avatar" id="opAvatar">♚</div>
+              <div class="identity">
+                <strong id="opponent">Raqib</strong
+                ><small id="opRating"></small>
+              </div>
+              <div id="opClock" class="clock">10:00</div>
+            </div>
+            <div class="board-shell">
+              <div id="board" aria-label="Shaxmat taxtasi"></div>
+              <div id="matchOverlay" hidden aria-live="polite"></div>
+            </div>
+            <div class="player">
+              <div class="avatar" id="myAvatar">♔</div>
+              <div class="identity">
+                <strong id="player">Siz</strong><small id="myRating"></small>
+              </div>
+              <div id="myClock" class="clock">10:00</div>
+            </div>
+            <div id="status" role="status"></div>
+            <div id="moves"></div>
+            <div
+              class="game-actions"
+              role="group"
+              aria-label="Partiya boshqaruvi"
+            >
+              <button id="gameMenuButton">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"
+                  /></svg
+                ><small>Amallar</small>
+              </button>
+              <button id="gameChat">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.5-3A7.5 7.5 0 1 1 20 11.5Z"
+                  /></svg
+                ><small>Chat</small>
+              </button>
+              <button id="previousMove" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m15 5-7 7 7 7" /></svg
+                ><small>Orqaga</small>
+              </button>
+              <button id="nextMove" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m9 5 7 7-7 7" /></svg
+                ><small>Oldinga</small>
+              </button>
+            </div>
+            <button id="rematch" hidden>Revansh</button>
+            <button id="puzzleContinue" class="primary" hidden>
+              Keyingi masala
+            </button>
+            <div id="offer" class="panel" hidden>
+              <strong id="offerText"></strong>
+              <div class="two">
+                <button id="accept" class="primary">Qabul qilish</button
+                ><button id="decline">Rad etish</button>
+              </div>
+            </div>
+            <button id="cancel" hidden>Qidiruvni bekor qilish</button>
+          </div>
+        </section>
+        <section id="puzzles" class="page" hidden>
+          <h1>Masalalar yo‘li</h1>
+          <p id="puzzleSummary">Bir yoki ikki yurishda mat toping.</p>
+          <div id="puzzlePath"></div>
+          <button id="nextPuzzle" class="primary big">Masala yechish</button>
+        </section>
+        <section id="learn" class="page" hidden>
+          <h1>Shaxmat maktabi</h1>
+          <p>Donalardan boshlab endshpil va chuqur hisoblashgacha.</p>
+          <div id="lessons"></div>
+        </section>
+        <section id="profile" class="page" hidden>
+          <div class="hero profile-hero">
+            <div class="hero-piece"><img src="/pieces/wK.svg" alt="" /></div>
+            <div>
+              <h1 id="profileName">Mehmon</h1>
+              <p id="profileStats">Telegram orqali profilingizni oching.</p>
+            </div>
+            <div class="profile-controls">
+              <button id="editProfile" disabled>Profilni tahrirlash</button>
+              <button id="shareProfile" disabled>Profilni ulashish</button>
+              <button id="profileQR" hidden>QR kod</button>
+            </div>
+            <div class="profile-facts">
+              <strong id="profileLevel">—</strong><span id="friendCount"></span
+              ><span id="joinedOn"></span>
+            </div>
+          </div>
+          <div id="profileActivity" class="profile-ratings" hidden></div>
+          <div class="profile-ratings" id="ratingsByTime"></div>
+          <div class="panel">
+            <h2>Partiyalar</h2>
+            <p id="records">—</p>
+            <div class="two">
+              <div>
+                <small>Umumiy reyting</small>
+                <h2 id="rating">—</h2>
+              </div>
+              <div>
+                <small>Reytingli o‘yinlar</small>
+                <h2 id="played">—</h2>
+              </div>
+            </div>
+          </div>
+          <div class="panel">
+            <h2>Nishonlar</h2>
+            <div id="awards" class="awards"></div>
+          </div>
+          <div class="panel">
+            <h2>Do‘stlar</h2>
+            <form id="friendSearch" class="inline-form">
+              <input
+                id="friendQuery"
+                aria-label="O‘yinchi nomi yoki Telegram username"
+                placeholder="Ism yoki @username"
+                required
+                minlength="2"
+                maxlength="60"
+              />
+              <button type="submit">Qidirish</button>
+            </form>
+            <div id="friendResults" class="stack"></div>
+            <div id="friendRequests" class="stack"></div>
+            <div id="friends" class="stack"></div>
+          </div>
+          <h2>Liderlar</h2>
+          <div id="leaders"></div>
+        </section>
+        <section id="tournaments" class="page" hidden>
+          <h1>Turnirlar</h1>
+          <button id="create" class="primary">Turnir yaratish</button>
+          <p>5+2 • har bir ishtirokchi qolganlar bilan o‘ynaydi.</p>
+          <div id="tour"></div>
+          <div id="reviews" class="stack"></div>
+        </section>
+      </main>
+      <nav id="nav">
+        <button data-page="home">⌂<small>Bosh</small></button
+        ><button data-page="puzzles">◇<small>Masalalar</small></button
+        ><button data-page="learn">♜<small>Ta’lim</small></button
+        ><button data-page="tournaments">♛<small>Turnir</small></button
+        ><button data-page="profile">♟<small>Profil</small></button>
+      </nav>
+    </div>
+    <dialog id="modal">
+      <h2 id="modalTitle"></h2>
+      <p id="modalText"></p>
+      <input id="modalInput" hidden />
+      <div id="modalChoices" class="two"></div>
+      <button id="modalClose">Yopish</button>
+    </dialog>
+    <dialog id="actionMenu" aria-labelledby="actionMenuTitle">
+      <h2 id="actionMenuTitle">Partiya amallari</h2>
+      <div class="menu-list">
+        <button id="draw">½ <span>Durang taklif qilish</span></button>
+        <button id="abort">⊘ <span>Partiyani bekor qilish</span></button>
+        <button id="resign">⚑ <span>Taslim bo‘lish</span></button>
+        <button id="shareGame">↗ <span>Partiyani ulashish</span></button>
+        <button id="flip">↻ <span>Taxtani aylantirish</span></button>
+        <button id="report">
+          ! <span>Turnirda halollik bo‘yicha xabar</span>
+        </button>
+        <label class="volume-control"
+          >Ovoz balandligi
+          <input id="volume" type="range" min="0" max="100" step="1"
+        /></label>
+        <button id="mute">♫ <span id="muteText">Ovozni o‘chirish</span></button>
+      </div>
+      <form method="dialog"><button>Yopish</button></form>
+    </dialog>
+    <dialog id="profileQRDialog" aria-labelledby="profileQRTitle">
+      <h2 id="profileQRTitle">Telegram profil havolasi</h2>
+      <img
+        id="profileQRImage"
+        width="235"
+        height="235"
+        alt="SaidChess profili QR kodi"
+      />
+      <form method="dialog"><button>Yopish</button></form>
+    </dialog>
+    <dialog id="chatDialog" aria-labelledby="chatTitle">
+      <h2 id="chatTitle">Partiya chati</h2>
+      <div id="chatLog" class="chat-log" role="log"></div>
+      <form id="chatForm" class="inline-form">
+        <input
+          id="chatMessage"
+          aria-label="Xabar"
+          placeholder="Xabar yozing"
+          maxlength="240"
+          required
+        />
+        <button type="submit">Yuborish</button>
+      </form>
+      <form method="dialog"><button>Yopish</button></form>
+    </dialog>
+    <dialog id="lessonDialog" aria-labelledby="lessonTitle">
+      <span id="slideCounter"></span>
+      <h2 id="lessonTitle"></h2>
+      <div class="lesson-board" id="lessonBoard"></div>
+      <p id="lessonText"></p>
+      <div class="two">
+        <button id="previousSlide">Orqaga</button
+        ><button id="nextSlide">Keyingi</button>
+      </div>
+      <form method="dialog"><button>Yopish</button></form>
+    </dialog>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
