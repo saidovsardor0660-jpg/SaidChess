@@ -42,15 +42,31 @@ function fixture(legacy) {
   };
   let arena = new Arena(context, { MODERATOR_IDS: "99" });
   return {
+    async start(id, referrer) {
+      const response = await arena.fetch(
+        new Request("https://arena/start", {
+          method: "POST",
+          body: JSON.stringify({ id, referrer }),
+        }),
+      );
+      assert.equal(response.status, 200);
+      return response.json();
+    },
     restart() {
       arena = new Arena(context, { MODERATOR_IDS: "99" });
     },
-    async ask(id, action = "state", body = {}, status = 200) {
+    async ask(
+      id,
+      action = "state",
+      body = {},
+      status = 200,
+      launch = "initial",
+    ) {
       const result = await arena.fetch(
         new Request("https://arena/action", {
           method: "POST",
           body: JSON.stringify({
-            user: { id, name: "Player " + id, handle: "name" + id },
+            user: { id, launch, name: "Player " + id, handle: "name" + id },
             action,
             body,
           }),
@@ -264,4 +280,128 @@ test("round-robin schedule gives every participant each opponent exactly once", 
     for (const round of rounds)
       assert.equal(new Set(round.flat()).size, round.length * 2);
   }
+});
+
+test("one shared launch, only five distinct new /start users unlock both games permanently", async () => {
+  const { ask, start, restart } = fixture();
+  assert.equal((await start("1", "1")).count, 0);
+  assert.equal((await start("1")).used, false);
+  assert.equal((await ask("1")).access.locked, false);
+  assert.equal(
+    (await ask("1", "state", { variant: "draughts" })).access.locked,
+    false,
+  );
+  const again = () => ask("1", "state", {}, 200, "second");
+  assert.equal((await again()).me, undefined);
+  await ask("1", "queue", {}, 403, "second");
+  await ask("2");
+  await start("2", "1");
+  await start("3");
+  await start("3", "1");
+  assert.equal((await again()).access.count, 0);
+  await Promise.all(["4", "4", "5", "6", "7"].map((id) => start(id, "1")));
+  restart();
+  assert.equal((await again()).access.count, 4);
+  await ask("1", "invite", { variant: "draughts" }, 403, "second");
+  await start("8", "1");
+  await start("8", "3");
+  assert.equal((await start("3")).count, 0);
+  restart();
+  const unlocked = await ask(
+    "1",
+    "state",
+    { variant: "draughts" },
+    200,
+    "third",
+  );
+  assert.equal(unlocked.access.unlimited, true);
+  assert.equal(unlocked.access.count, 5);
+  assert.equal((await again()).access.locked, false);
+});
+
+test("reopening permits finishing an active match only", async () => {
+  const { ask } = fixture();
+  const invite = await ask("1", "invite", { variant: "draughts" });
+  const { game } = await ask("2", "join", { id: invite.inviteCode });
+  const second = (action = "state", status = 200) =>
+    ask("1", action, { id: game.id }, status, "second");
+  assert.equal((await second()).access.resume, true);
+  await second("queue", 403);
+  await second("resign");
+  assert.equal((await second()).access.locked, true);
+  await second("rematch", 403);
+});
+
+test("shared friends persist and invite colors work in both games", async () => {
+  for (const variant of ["chess", "draughts"])
+    for (const color of ["w", "b", "random"]) {
+      const { ask, restart } = fixture();
+      await ask("2");
+      await ask("1", "friendRequest", { id: "2" });
+      restart();
+      assert.equal((await ask("1")).sent[0].id, "2");
+      await ask("2", "friendAccept", { id: "1" });
+      restart();
+      assert.equal((await ask("1", "state", { variant })).friends[0].id, "2");
+      const invite = await ask("1", "invite", { variant, color, target: "2" });
+      const { game } = await ask("2", "join", { id: invite.inviteCode });
+      assert.equal(game.variant, variant);
+      assert.deepEqual([game.w, game.b].sort(), ["1", "2"]);
+      if (color !== "random") assert.equal(game[color], "1");
+      assert.equal(
+        (await ask("2", "join", { id: invite.inviteCode })).game.w,
+        game.w,
+      );
+    }
+});
+
+test("separate queues, legal moves, ratings and rematch for draughts", async () => {
+  const { ask, restart } = fixture();
+  const opts = { variant: "draughts", minutes: 5 };
+  await ask("1", "queue", { minutes: 5 });
+  assert.equal((await ask("2", "queue", opts)).waiting, true);
+  const { game } = await ask("3", "queue", opts);
+  const { id, w, b } = game;
+  assert.equal(game.variant, "draughts");
+  assert.equal((await ask("1")).waiting, true);
+  await ask(w, "move", { id, from: "a3", to: "a4" }, 400);
+  await ask(w, "move", { id, from: "a3", to: "b4", key: "a" });
+  restart();
+  await ask(b, "move", { id, from: "b6", to: "a5", key: "b" });
+  await ask(b, "resign", { id });
+  const result = await ask(w, "state", opts);
+  assert.equal(result.me.played, 0);
+  assert.equal(result.me.elo, 1200);
+  assert.equal(result.me.draughts.wins, 1);
+  assert.ok(result.me.draughts.elo > 1200);
+  assert.equal(result.lastFinished.variant, "draughts");
+  assert.equal((await ask(w)).lastFinished, null);
+  await ask(b, "rematch", { id });
+  const next = await ask(w, "rematch", { id });
+  assert.equal(next.game.variant, "draughts");
+  assert.equal(next.game.b, w);
+});
+
+test("draughts tournaments use checkers moves and award the shared badge", async () => {
+  const { ask } = fixture();
+  const variant = "draughts";
+  const { id } = (
+    await ask("1", "createTournament", { variant, name: "Shashka" })
+  ).tournaments[0];
+  assert.equal((await ask("2")).tournaments.length, 0);
+  await ask("2", "joinTournament", { variant, id });
+  const { game } = await ask("1", "startTournament", { id, variant });
+  assert.equal(game.variant, variant);
+  await ask(
+    game.w,
+    "move",
+    { id: game.id, variant, from: "e2", to: "e4" },
+    400,
+  );
+  await ask(game.w, "move", { id: game.id, variant, from: "c3", to: "d4" });
+  await ask(game.b, "resign", { id: game.id, variant });
+  const result = await ask(game.w, "state", { variant });
+  assert.equal(result.tournaments[0].done, true);
+  assert.deepEqual(result.tournaments[0].winners, [game.w]);
+  assert.ok((await ask(game.w)).me.awards.includes("Turnir chempioni"));
 });

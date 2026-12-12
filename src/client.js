@@ -1,8 +1,12 @@
+import { Draughts } from "./draughts.js";
+import { checkersLessons } from "./checkers-lessons.js";
+import { checkersPuzzles } from "./checkers-puzzles.js";
+import { launchKey, startGate, renderAccess, gateError } from "./access.js";
 import { Chess } from "chess.js";
 import { toDataURL } from "qrcode";
 import { resultFor, timeoutResult } from "./core.js";
-import { lessons } from "./lessons.js";
-import { puzzles } from "./puzzles.js";
+import { lessons as chessLessons } from "./lessons.js";
+import { puzzles as chessPuzzles } from "./puzzles.js";
 import { pieceSound, prepareSound } from "./sounds.js";
 
 const $ = (id) => document.getElementById(id);
@@ -10,6 +14,15 @@ const tg = window.Telegram?.WebApp;
 tg?.ready();
 tg?.expand();
 
+const launchId = launchKey();
+let variant = "chess";
+const isCheckers = () => variant === "draughts";
+const gameName = (kind) => (kind === "draughts" ? "Shashka" : "Shaxmat");
+const engineFor = (kind = variant, fen) =>
+  kind === "draughts" ? new Draughts(fen) : new Chess(fen);
+let lessons = chessLessons,
+  puzzles = chessPuzzles;
+let chain = null;
 const titles = {
   home: "♞ SaidChess",
   play: "O‘ynash",
@@ -53,6 +66,7 @@ let serverAt = Date.now();
 let flipped = false;
 let reviewing = null;
 let launching = false;
+let searchResults;
 let busy = false;
 let netBusy = false;
 let polling = false;
@@ -76,14 +90,121 @@ function loadList(key) {
     return new Set();
   }
 }
-const solved = loadList("scPuzzlesV5");
+let solved = loadList("scPuzzlesV5");
 if (localStorage.getItem("scPuzzlesV5") === null) {
   const oldProgress = Number(localStorage.getItem("scSolved") ?? 0);
   for (let index = 0; index < Math.min(3, oldProgress); index++)
     solved.add(index);
 }
-const completed = loadList("scLessonsV5");
+let completed = loadList("scLessonsV5");
 
+const training = {
+  chess: {
+    solved,
+    completed,
+    puzzleKey: "scPuzzlesV5",
+    lessonKey: "scLessonsV5",
+  },
+  draughts: {
+    solved: loadList("scDraughtsPuzzles"),
+    completed: loadList("scDraughtsLessons"),
+    puzzleKey: "scDraughtsPuzzles",
+    lessonKey: "scDraughtsLessons",
+  },
+};
+function gameProfile(person) {
+  if (!isCheckers()) return person;
+  const rating = person.draughts.elo;
+  const league =
+    rating >= 1800
+      ? "Olmos"
+      : rating >= 1500
+        ? "Oltin"
+        : rating >= 1300
+          ? "Kumush"
+          : "Bronza";
+  return { ...person, ...person.draughts, league };
+}
+function daily() {
+  const day = Math.floor((Date.now() + 18000000) / 86400000);
+  const index = (day * 37 + (isCheckers() ? 11 : 0)) % puzzles.length;
+  $("daily").querySelector("small").textContent =
+    (solved.has(index) ? "✓ Yechildi · " : "") + puzzles[index].label;
+  $("daily").classList.toggle("done", solved.has(index));
+  $("daily").onclick = () => startPuzzle(index);
+}
+function setVariant(kind) {
+  variant = kind === "draughts" ? "draughts" : "chess";
+  const checkers = isCheckers();
+  const label = gameName(variant);
+  lessons = checkers ? checkersLessons : chessLessons;
+  puzzles = checkers ? checkersPuzzles : chessPuzzles;
+  ({ solved, completed } = training[variant]);
+  for (const button of document.querySelectorAll("[data-kind]"))
+    button.setAttribute(
+      "aria-pressed",
+      String(button.dataset.kind === variant),
+    );
+  document
+    .querySelector("#home .hero-piece")
+    .replaceChildren(pieceImage({ color: "w", type: checkers ? "m" : "n" }));
+  document
+    .querySelector("#profile .hero-piece")
+    .replaceChildren(pieceImage({ color: "w", type: checkers ? "D" : "k" }));
+  document
+    .querySelector("#play .section-hero")
+    .replaceChildren(
+      pieceImage({ color: "w", type: checkers ? "m" : "p" }),
+      Object.assign(document.createElement("h1"), { textContent: label }),
+    );
+  document.querySelector("#learn h1").textContent = label + " maktabi";
+  document.querySelector("#learn p").textContent = checkers
+    ? "Birinchi yurishdan damka bilan g‘alabagacha."
+    : "Donalardan boshlab endshpil va chuqur hisoblashgacha.";
+  document.querySelector("#home [data-page=puzzles] small").textContent =
+    checkers ? "Kombinatsiyani toping" : "Matni toping";
+  document.querySelector("#tournaments h1").textContent = label + " turnirlari";
+  $("playNow").textContent = label + " o‘ynash";
+  searchResults = null;
+  $("friendResults").replaceChildren();
+  chain = null;
+  daily();
+  renderCourses();
+  if (state?.me) updateCommunity(state);
+}
+for (const button of document.querySelectorAll("[data-kind]")) {
+  button.onclick = () => {
+    if (variant === button.dataset.kind || launching || busy || netBusy) return;
+    mode = "local";
+    setVariant(button.dataset.kind);
+    show(page);
+    liveDirty = true;
+    refresh();
+  };
+}
+async function inviteFriend(target) {
+  const time = readConfig();
+  const answer = prompt(
+    "Qaysi rangda o‘ynaysiz?",
+    gameName(variant) + " · " + time.minutes + "+" + time.increment,
+    [
+      ["Oq", "w"],
+      ["Qora", "b"],
+      ["Tasodifiy", "random"],
+    ],
+  );
+  const options = $("modalChoices").children;
+  for (const [index, color] of ["w", "b"].entries())
+    options[index].prepend(
+      pieceImage({ color, type: isCheckers() ? "m" : "n" }),
+    );
+  const random = document.createElement("span");
+  random.className = "random";
+  random.textContent = "⤨";
+  options[2].prepend(random);
+  const color = await answer;
+  if (color) await launch("invite", { ...time, color, target });
+}
 function notice(message) {
   $("notice").textContent = message;
   clearTimeout(toastTimer);
@@ -127,7 +248,17 @@ document.addEventListener(
 updateSound();
 
 function show(next) {
+  if (
+    state?.access?.resume &&
+    state.game?.b &&
+    !state.game.result &&
+    next !== "game"
+  ) {
+    notice("Avval faol partiyani tugating");
+    return;
+  }
   page = next;
+  if (next === "home") daily();
   for (const section of document.querySelectorAll(".page"))
     section.hidden = section.id !== next;
   for (const button of document.querySelectorAll("nav button"))
@@ -183,11 +314,13 @@ async function api(action, body) {
     headers: {
       "Content-Type": "application/json",
       "X-Telegram-Init": tg.initData,
+      "X-Launch": launchId,
     },
-    body: JSON.stringify(body ?? {}),
+    body: JSON.stringify({ variant, ...body }),
     signal: AbortSignal.timeout(12_000),
   });
   const data = await response.json();
+  if (data.access) renderAccess(data.access, tg);
   if (!response.ok) throw Error(data.error || "Server xatosi");
   return data;
 }
@@ -241,6 +374,16 @@ function makeButton(label, handler, className = "") {
 }
 
 function pieceImage(piece) {
+  if (piece.type === "m" || piece.type === "D") {
+    const disc = document.createElement("span");
+    disc.className =
+      "disc " + piece.color + (piece.type === "D" ? " king" : "");
+    disc.setAttribute(
+      "aria-label",
+      colorName(piece.color) + (piece.type === "D" ? " damka" : " shashka"),
+    );
+    return disc;
+  }
   const img = document.createElement("img");
   img.src = "/pieces/" + piece.color + piece.type.toUpperCase() + ".svg";
   img.alt = "";
@@ -249,11 +392,13 @@ function pieceImage(piece) {
 }
 
 function drawBoard(board, position, options = {}) {
-  const legal = options.selected
-    ? position
-        .moves({ square: options.selected, verbose: true })
-        .map((move) => move.to)
-    : [];
+  const legal =
+    options.legal ??
+    (options.selected
+      ? position
+          .moves({ square: options.selected, verbose: true })
+          .map((move) => move.to)
+      : []);
   const cells = [];
   for (let y = 0; y < 8; y++) {
     for (let x = 0; x < 8; x++) {
@@ -288,8 +433,12 @@ function drawBoard(board, position, options = {}) {
           square + (piece ? " " + piece.color + piece.type : ""),
         );
       }
+      if (options.chain) {
+        cell.classList.toggle("taken", options.chain.taken.includes(square));
+        cell.classList.toggle("chain", options.chain.path.includes(square));
+      }
       if (piece) cell.append(pieceImage(piece));
-      if (options.interactive && (x === 0 || y === 7)) {
+      if (x === 0 || y === 7) {
         if (x === 0) addCoordinate(cell, rank);
         if (y === 7) addCoordinate(cell, letter, " file");
       }
@@ -361,7 +510,7 @@ function renderClocks() {
   }
   if (clock && mode !== "online" && !localResult && clock[chess.turn()] === 0) {
     localClock = clock;
-    localResult = timeoutResult(chess);
+    localResult = isCheckers() ? opposite(chess.turn()) : timeoutResult(chess);
     localReason = "timeout";
     stopEngine();
     playSound("end");
@@ -371,7 +520,12 @@ function renderClocks() {
 
 function playerName(game, color) {
   if (game?.names?.[color]) return game.names[color];
-  if (mode === "computer") return color === computerColor ? "Stockfish" : "Siz";
+  if (mode === "computer")
+    return color === computerColor
+      ? isCheckers()
+        ? "SaidBot"
+        : "Stockfish"
+      : "Siz";
   if (mode === "online")
     return color === "w" ? (state?.me?.name ?? "Siz") : "Raqib";
   return colorName(color);
@@ -380,7 +534,7 @@ function playerName(game, color) {
 function reachedPosition() {
   const history = chess.history({ verbose: true });
   if (reviewing === null) return { position: chess, marker: lastMove, history };
-  const position = new Chess(history[0]?.before ?? chess.fen());
+  const position = engineFor(variant, history[0]?.before ?? chess.fen());
   let marker;
   for (const move of history.slice(0, reviewing)) marker = position.move(move);
   return { position, marker, history };
@@ -395,6 +549,7 @@ function resultMessage(result, reason) {
         : colorName(result) + " g‘alaba qozondi";
   const reasonText = {
     mate: "Mat",
+    blocked: "Yurish qolmadi",
     timeout: "Vaqt tugadi",
     resign: "Taslim",
     agreement: "Kelishuv",
@@ -408,7 +563,17 @@ function renderGame() {
   const result = game?.result ?? localResult;
   const reason = game?.reason ?? localReason;
   const { position, marker, history } = reachedPosition();
-  drawBoard($("board"), position, {
+  const preview = chain ? position.preview(chain.from, chain.path) : position;
+  const legal = isCheckers()
+    ? chain
+      ? chain.moves.map((m) => m.path[chain.path.length])
+      : selected
+        ? position.moves({ square: selected }).map((m) => m.path[0])
+        : []
+    : undefined;
+  drawBoard($("board"), preview, {
+    legal,
+    chain,
     interactive: true,
     flipped,
     selected,
@@ -422,8 +587,12 @@ function renderGame() {
   $("player").textContent = playerName(game, bottom);
   $("opRating").textContent = game?.ratings?.[top] ?? "";
   $("myRating").textContent = game?.ratings?.[bottom] ?? "";
-  $("opAvatar").replaceChildren(pieceImage({ color: top, type: "k" }));
-  $("myAvatar").replaceChildren(pieceImage({ color: bottom, type: "k" }));
+  $("opAvatar").replaceChildren(
+    pieceImage({ color: top, type: isCheckers() ? "m" : "k" }),
+  );
+  $("myAvatar").replaceChildren(
+    pieceImage({ color: bottom, type: isCheckers() ? "m" : "k" }),
+  );
   const ply = reviewing ?? history.length;
   $("previousMove").disabled = ply === 0 || mode === "puzzle";
   $("nextMove").disabled = ply === history.length || mode === "puzzle";
@@ -443,6 +612,11 @@ function renderGame() {
         : colorName(chess.turn()) +
           " yuradi" +
           (chess.isCheck() ? " · Shoh!" : "");
+  if (isCheckers() && !result && (mode !== "online" || game?.b)) {
+    if (chain) message = "Shu dona bilan olishni davom ettiring";
+    else if (chess.moves()[0]?.captured && mode !== "puzzle")
+      message += " · Olish majburiy";
+  }
   if (rating && result) {
     const signed = (delta > 0 ? "+" : "") + delta;
     message +=
@@ -528,6 +702,7 @@ function showOverlay(label, detail, searching = false) {
 }
 
 function rewind(change) {
+  chain = null;
   const length = chess.history().length;
   const next = Math.max(0, Math.min(length, (reviewing ?? length) + change));
   reviewing = next === length ? null : next;
@@ -538,7 +713,8 @@ function rewind(change) {
 $("previousMove").onclick = () => rewind(-1);
 $("nextMove").onclick = () => rewind(1);
 
-function resetBoard(position = new Chess()) {
+function resetBoard(position = engineFor()) {
+  chain = null;
   chess = position;
   selected = lastMove = premove = localResult = localReason = puzzleStep = null;
   reviewing = null;
@@ -558,6 +734,37 @@ function playMoveSound(move) {
   );
 }
 
+function checkersStep(square) {
+  const from = chain?.from ?? selected;
+  if (!from) return;
+  const path = chain?.path ?? [];
+  const choices = (chain?.moves ?? chess.moves({ square: from })).filter(
+    (m) => m.path[path.length] === square,
+  );
+  if (!choices.length) {
+    if (!chain) selected = null;
+    else notice("Belgilangan katakka sakrang");
+    renderGame();
+    return;
+  }
+  const next = [...path, square];
+  const move = choices[0];
+  if (move.path.length === next.length) {
+    chain = null;
+    selected = null;
+    chooseMove([move]);
+  } else {
+    chain = {
+      from,
+      path: next,
+      taken: move.taken.slice(0, next.length),
+      moves: choices,
+    };
+    selected = square;
+    playSound("capture");
+    renderGame();
+  }
+}
 function touchSquare(square) {
   if (
     busy ||
@@ -571,6 +778,10 @@ function touchSquare(square) {
   if (mode === "online" && (!game?.b || game.result)) return;
   if (mode === "computer" && chess.turn() === computerColor) return;
   const own = game ? (game.w === currentUser() ? "w" : "b") : chess.turn();
+  if (isCheckers() && chain) {
+    checkersStep(square);
+    return;
+  }
   const piece = chess.get(square);
   if (piece?.color === own) {
     selected = square;
@@ -579,6 +790,10 @@ function touchSquare(square) {
     return;
   }
   if (!selected) return;
+  if (isCheckers() && chess.turn() === own) {
+    checkersStep(square);
+    return;
+  }
   const from = selected;
   selected = null;
   if (game && chess.turn() !== own) {
@@ -627,6 +842,7 @@ async function submitMove(move) {
       await api("move", {
         id: game.id,
         from: move.from,
+        path: move.path,
         to: move.to,
         promotion: move.promotion,
         key: crypto.randomUUID(),
@@ -650,13 +866,36 @@ function finishLocalMove(move, clock) {
   localAt = Date.now();
   lastMove = move;
   localResult = resultFor(chess);
-  localReason = chess.isCheckmate() ? "mate" : null;
+  localReason = chess.isCheckmate()
+    ? isCheckers()
+      ? "blocked"
+      : "mate"
+    : null;
   playMoveSound(move);
   renderGame();
 }
 
 function puzzleMove(move) {
   const puzzle = puzzles[puzzleIndex];
+  if (isCheckers()) {
+    const attempt = new Draughts(puzzle.fen);
+    attempt.move(move);
+    if (Object.values(attempt.pieces).some((p) => p[0] === "b")) {
+      notice("Barcha raqib donalarini bir yurishda oling");
+      return;
+    }
+    lastMove = chess.move(move);
+    localResult = "w";
+    localReason = "blocked";
+    solved.add(puzzleIndex);
+    localStorage.setItem(
+      training[variant].puzzleKey,
+      JSON.stringify([...solved]),
+    );
+    playSound("mate");
+    notice("To‘g‘ri! Barcha donalarni oldingiz.");
+    return;
+  }
   const key = uci(move);
   if (
     puzzleStep
@@ -708,7 +947,8 @@ document.addEventListener("pointerup", (event) => {
   if (!to || to === square) return;
   const game = onlineGame();
   const own = game ? (game.w === currentUser() ? "w" : "b") : chess.turn();
-  if (chess.get(square)?.color !== own) return;
+  if (chain ? square !== chain.path.at(-1) : chess.get(square)?.color !== own)
+    return;
   selected = square;
   touchSquare(to);
 });
@@ -723,6 +963,10 @@ function stopEngine() {
 
 function think() {
   if (!engine) return;
+  if (isCheckers()) {
+    engine.postMessage({ fen: chess.fen(), level: Number($("level").value) });
+    return;
+  }
   engine.postMessage("setoption name Skill Level value " + $("level").value);
   engine.postMessage("position fen " + chess.fen());
   engine.postMessage("go movetime 700");
@@ -741,11 +985,34 @@ function startLocal(next, time) {
   localAt = Date.now();
   show("game");
   showOverlay(
-    next === "computer" ? "Siz · Stockfish" : "Oq · Qora",
+    next === "computer"
+      ? isCheckers()
+        ? "Siz · SaidBot"
+        : "Siz · Stockfish"
+      : "Oq · Qora",
     time.minutes + "+" + time.increment,
   );
   if (next !== "computer") return;
   try {
+    if (isCheckers()) {
+      engine = new Worker("/checkers-ai.js");
+      engine.onmessage = ({ data }) => {
+        if (
+          mode !== "computer" ||
+          localResult ||
+          chess.turn() !== "b" ||
+          chess.fen() !== data.fen
+        )
+          return;
+        const clock = currentClock();
+        if (clock.b > 0) finishLocalMove(chess.move(data.move), clock);
+      };
+      engine.onerror = () => {
+        stopEngine();
+        notice("Shashka raqibi yuklanmadi");
+      };
+      return;
+    }
     engine = new Worker("/stockfish.js");
     engine.onerror = () => {
       stopEngine();
@@ -804,7 +1071,7 @@ function startPuzzle(index) {
   stopEngine();
   mode = "puzzle";
   puzzleIndex = index;
-  resetBoard(new Chess(puzzles[index].fen));
+  resetBoard(engineFor(variant, puzzles[index].fen));
   show("game");
 }
 
@@ -813,10 +1080,13 @@ function renderPuzzles() {
     solved.size +
     "/" +
     puzzles.length +
-    " yechildi · bir yoki ikki yurishda mat";
+    (isCheckers()
+      ? " yechildi · bir yurishda barcha raqib donalarini oling"
+      : " yechildi · bir yoki ikki yurishda mat");
   const groups = new Map();
   puzzles.forEach((puzzle, index) => {
-    const label = index < 3 ? "Boshlang‘ich mashqlar" : puzzle.label;
+    const label =
+      !isCheckers() && index < 3 ? "Boshlang‘ich mashqlar" : puzzle.label;
     if (!groups.has(label)) groups.set(label, []);
     groups.get(label).push(index);
   });
@@ -874,7 +1144,7 @@ function renderCourses() {
         (completed.has(index) ? " · yakunlandi" : "");
       const icon = pieceImage({
         color: course.icon[0],
-        type: course.icon[1].toLowerCase(),
+        type: isCheckers() ? course.icon[1] : course.icon[1].toLowerCase(),
       });
       const text = document.createElement("span");
       text.append(title, subtitle);
@@ -890,7 +1160,7 @@ function renderSlide() {
     course.title + " · " + (slideIndex + 1) + "/" + course.slides.length;
   $("lessonTitle").textContent = title;
   $("lessonText").textContent = text;
-  drawBoard($("lessonBoard"), fen ? new Chess(fen) : new Chess(), {
+  drawBoard($("lessonBoard"), engineFor(variant, fen ?? undefined), {
     highlights,
   });
   $("previousSlide").disabled = slideIndex === 0;
@@ -908,7 +1178,10 @@ $("nextSlide").onclick = () => {
     return;
   }
   completed.add(courseIndex);
-  localStorage.setItem("scLessonsV5", JSON.stringify([...completed]));
+  localStorage.setItem(
+    training[variant].lessonKey,
+    JSON.stringify([...completed]),
+  );
   $("lessonDialog").close();
   renderCourses();
 };
@@ -953,7 +1226,7 @@ function signedUser(person) {
 async function showProfile(person) {
   const data = await mutate("playerProfile", { id: person.id });
   if (!data?.player) return;
-  person = data.player;
+  person = gameProfile(data.player);
   const ratings = Object.entries(gameModes)
     .map(([key, label]) => label + " " + (person.ratings[key] ?? "—"))
     .join(" · ");
@@ -979,28 +1252,13 @@ async function showProfile(person) {
     " profil ko‘rish" +
     "\n" +
     (person.awards?.length ? person.awards.join(" · ") : "Nishonlar hali yo‘q");
-  const friendship = state.friends.some((friend) => friend.id === person.id);
+  const [label, action] = playerAction(person);
   const choice = await prompt(
     signedUser(person),
     text,
-    person.id === currentUser()
-      ? []
-      : [
-          [
-            friendship ? "O‘yinga taklif" : "Do‘stlik so‘rovi",
-            friendship ? "invite" : "add",
-          ],
-        ],
+    person.id === currentUser() ? [] : [[label, true]],
   );
-  if (choice === "add")
-    mutate("friendRequest", { id: person.id }, "Do‘stlik so‘rovi yuborildi");
-  if (choice === "invite") {
-    try {
-      launch("invite", { ...readConfig(), target: person.id });
-    } catch (error) {
-      notice(error.message);
-    }
-  }
+  if (choice) await action();
 }
 
 $("editProfile").onclick = async () => {
@@ -1061,7 +1319,7 @@ function friendRequestRow(person) {
 }
 
 function updateCommunity(data) {
-  const person = data.me;
+  const person = gameProfile(data.me);
   $("presence").hidden = false;
   $("onlineCount").textContent = data.online;
   $("playingCount").textContent = data.playing + " ta o‘ynamoqda";
@@ -1117,11 +1375,14 @@ function updateCommunity(data) {
     };
   }
   $("resume").hidden = !((data.game && !data.game.result) || data.waiting);
-  $("resume").textContent = data.waiting
-    ? "Qidiruvga qaytish"
-    : data.game?.b
-      ? "Faol partiyaga qaytish"
-      : "Taklifga qaytish";
+  $("resume").textContent =
+    gameName(data.queue?.variant ?? data.game?.variant) +
+    " · " +
+    (data.waiting
+      ? "Qidiruvga qaytish"
+      : data.game?.b
+        ? "Faol partiyaga qaytish"
+        : "Taklifga qaytish");
   $("editProfile").disabled = false;
   $("shareProfile").disabled = false;
   $("profileQR").hidden = !data.botUsername;
@@ -1175,7 +1436,15 @@ function updateCommunity(data) {
   const challenges = (data.challenges ?? []).map((challenge) =>
     row(
       challenge.name,
-      challenge.minutes + "+" + challenge.increment + " · Do‘stlik partiyasi",
+      gameName(challenge.variant) +
+        " · " +
+        challenge.minutes +
+        "+" +
+        challenge.increment +
+        " · " +
+        { b: "Siz oq", w: "Siz qora", random: "Tasodifiy rang" }[
+          challenge.choice
+        ],
       [
         makeButton(
           "O‘ynash",
@@ -1192,17 +1461,27 @@ function updateCommunity(data) {
     ...challenges,
     ...data.requests.map(friendRequestRow),
   );
+  renderSearchResults();
   $("friendRequests").replaceChildren(...data.requests.map(friendRequestRow));
+  $("sent").replaceChildren(
+    ...data.sent.map((person) =>
+      row(signedUser(person), "Do‘stlik so‘rovi yuborilgan", [
+        makeButton("Bekor qilish", () =>
+          mutate("cancelFriendRequest", { id: person.id }),
+        ),
+      ]),
+    ),
+  );
   $("friends").replaceChildren(
     ...data.friends.map((friend) =>
       row(
         signedUser(friend),
-        (friend.online ? "Onlayn" : "Oflayn") + " · " + friend.elo,
+        (friend.online ? "Onlayn" : "Oflayn") + " · " + gameProfile(friend).elo,
         [
           makeButton("Profil", () => showProfile(friend)),
-          makeButton("O‘yinga taklif", () => {
+          makeButton("O‘yinga taklif", async () => {
             try {
-              launch("invite", { ...readConfig(), target: friend.id });
+              await inviteFriend(friend.id);
             } catch (error) {
               notice(error.message);
             }
@@ -1220,10 +1499,13 @@ function updateCommunity(data) {
     ),
   );
   $("leaders").replaceChildren(
-    ...data.leaders.map((leader, index) =>
-      row(index + 1 + ". " + signedUser(leader), String(leader.elo), [
-        makeButton("Profil", () => showProfile(leader)),
-      ]),
+    ...(isCheckers() ? data.draughtsLeaders : data.leaders).map(
+      (leader, index) =>
+        row(
+          index + 1 + ". " + signedUser(leader),
+          String(gameProfile(leader).elo),
+          [makeButton("Profil", () => showProfile(leader))],
+        ),
     ),
   );
   $("tour").replaceChildren(
@@ -1256,7 +1538,7 @@ function updateCommunity(data) {
             " raund"
           : "Ro‘yxat ochiq";
       const card = row(
-        tournament.name,
+        gameName(tournament.variant) + " · " + tournament.name,
         details +
           " · " +
           tournament.players.length +
@@ -1308,6 +1590,9 @@ async function review(report, verdict) {
 function communityHash(data) {
   return JSON.stringify([
     data.me,
+    data.sent,
+    data.access,
+    data.draughtsLeaders,
     data.lastFinished,
     data.online,
     data.playing,
@@ -1338,13 +1623,14 @@ function gameHash(game) {
 }
 
 function loadOnlinePosition(game) {
-  const history = new Chess();
+  const history = engineFor(game.variant ?? "chess");
   for (const move of game.moves) history.move(move);
   chess = history;
   lastMove = chess.history({ verbose: true }).at(-1);
 }
 
 function apply(data, force = false) {
+  if (!data.me) return;
   const previous = state;
   const old = previous?.game;
   state = data;
@@ -1352,8 +1638,26 @@ function apply(data, force = false) {
   if (data !== previous) serverAt = Date.now();
   if (!previous || communityHash(previous) !== communityHash(data))
     updateCommunity(data);
+  if (
+    !launching &&
+    mode === "online" &&
+    page === "game" &&
+    old &&
+    !old.b &&
+    (!game || game.result) &&
+    !data.waiting
+  ) {
+    closePrompt?.();
+    mode = "local";
+    show("home");
+    notice("Taklif yopildi");
+  }
   const started = game?.b && !game.result && (!old?.b || old.id !== game.id);
-  if (started && (mode === "online" || page === "tournaments")) {
+  if (
+    started &&
+    (mode === "online" || page === "tournaments" || data.access.resume)
+  ) {
+    closePrompt?.();
     stopEngine();
     mode = "online";
     resetBoard();
@@ -1362,6 +1666,11 @@ function apply(data, force = false) {
     const change =
       game.id !== old?.id || game.moves.length !== old?.moves?.length;
     if (force || change || started) {
+      if (variant !== (game.variant ?? "chess")) {
+        setVariant(game.variant);
+        liveDirty = true;
+      }
+      chain = null;
       loadOnlinePosition(game);
       if (force || started || game.id !== old?.id) {
         flipped = game.b === currentUser();
@@ -1496,11 +1805,18 @@ async function shareInvite(code, targeted) {
     [["Nusxalash yoki ulashish", "share"]],
   );
   if (result === "share")
-    await shareText("SaidChess partiyasiga qo‘shiling. Taklif kodi: " + code);
+    await shareText(
+      "SaidChess · " +
+        gameName(variant) +
+        "\nTaklif kodi " +
+        code +
+        (state?.access?.url ? "\n" + state.access.url : ""),
+    );
 }
 
 $("resume").onclick = () => {
   stopEngine();
+  setVariant(state.queue?.variant ?? state.game?.variant);
   mode = "online";
   resetBoard();
   show("game");
@@ -1515,7 +1831,9 @@ for (const [id, action] of [
 ]) {
   $(id).onclick = () => {
     try {
-      launch(action, readConfig());
+      if (action === "invite")
+        inviteFriend().catch((error) => notice(error.message));
+      else launch(action, readConfig());
     } catch (error) {
       notice(error.message);
     }
@@ -1551,26 +1869,60 @@ $("create").onclick = async () => {
   );
   if (name) mutate("createTournament", { name });
 };
-$("friendSearch").onsubmit = async (event) => {
-  event.preventDefault();
-  const data = await mutate("findPlayer", { query: $("friendQuery").value });
-  if (!data) return;
+function playerAction(person) {
+  const id = person.id;
+  const matches = (item) => item.id === id;
+  if (state.friends.some(matches))
+    return [
+      "O‘yinga taklif",
+      async () => {
+        try {
+          await inviteFriend(id);
+        } catch (error) {
+          notice(error.message);
+        }
+      },
+    ];
+  if (state.sent.some(matches))
+    return [
+      "So‘rovni bekor qilish",
+      () => mutate("cancelFriendRequest", { id }),
+    ];
+  if (state.requests.some(matches))
+    return [
+      "Qabul qilish",
+      () => mutate("friendAccept", { id }, "Do‘st qo‘shildi"),
+    ];
+  return [
+    "Do‘stlik so‘rovi",
+    () => mutate("friendRequest", { id }, "So‘rov yuborildi"),
+  ];
+}
+function renderSearchResults() {
+  if (!searchResults) return;
   $("friendResults").replaceChildren(
-    ...(data.players.length
-      ? data.players.map((person) =>
+    ...(searchResults.length
+      ? searchResults.map((person) =>
           row(
             signedUser(person),
-            (person.online ? "Onlayn" : "Oflayn") + " · " + person.elo,
+            (person.online ? "Onlayn" : "Oflayn") +
+              " · " +
+              gameProfile(person).elo,
             [
               makeButton("Profil", () => showProfile(person)),
-              makeButton("Do‘stlik so‘rovi", () =>
-                mutate("friendRequest", { id: person.id }, "So‘rov yuborildi"),
-              ),
+              makeButton(...playerAction(person)),
             ],
           ),
         )
       : ["O‘yinchi topilmadi"]),
   );
+}
+$("friendSearch").onsubmit = async (event) => {
+  event.preventDefault();
+  const data = await mutate("findPlayer", { query: $("friendQuery").value });
+  if (!data) return;
+  searchResults = data.players;
+  renderSearchResults();
 };
 
 function gameAction(action, body, success) {
@@ -1622,7 +1974,7 @@ $("resign").onclick = async () => {
 $("shareGame").onclick = async () => {
   $("actionMenu").close();
   const game = onlineGame();
-  const snapshot = new Chess();
+  const snapshot = engineFor();
   if (game) {
     snapshot.setHeader("Event", "SaidChess");
     snapshot.setHeader("White", game.names.w.replace(/["\r\n]/g, ""));
@@ -1703,6 +2055,7 @@ async function refresh() {
   try {
     const fresh = await api("state");
     if (generation === networkGeneration && !netBusy && !busy) {
+      if (!fresh.me) return;
       apply(fresh);
       const player = new URLSearchParams(location.search).get("player");
       if (player && /^\d{1,18}$/.test(player)) {
@@ -1713,6 +2066,7 @@ async function refresh() {
       }
     }
   } catch (error) {
+    gateError(error.message);
     if (page === "game" && mode === "online")
       notice(
         error.name === "TimeoutError"
@@ -1796,7 +2150,9 @@ else {
   sessionStorage.setItem("scIntro", "1");
   setTimeout(() => intro.remove(), 1250);
 }
-renderCourses();
+$("activity").append($("resume"), $("homeRequests"));
+startGate(tg, refresh);
+setVariant(new URLSearchParams(location.search).get("game"));
 show("home");
 connectLive();
 refresh();

@@ -971,3 +971,222 @@ input[type="range"] {
   margin-inline: auto;
   border-radius: 10px;
 }
+
+#entry {
+  width: min(100% - 32px, 490px);
+  margin: clamp(25px, 10vh, 100px) auto 24px;
+}
+#entry img {
+  display: block;
+  width: 100%;
+  border-radius: 22px 22px 0 0;
+}
+#entry .panel {
+  padding: 24px 20px;
+  border-radius: 0 0 22px 22px;
+  gap: 16px;
+}
+#entry h1 {
+  font-size: 24px;
+  letter-spacing: -0.5px;
+}
+#refProgress {
+  display: flex;
+  gap: 6px;
+}
+#refProgress i {
+  flex: 1;
+  background: #62523f;
+  border-radius: 4px;
+  height: 7px;
+}
+#refProgress .done {
+  background: var(--gold);
+}
+#gameTabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 14px auto 0;
+  width: min(100% - 32px, 540px);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: #211c17;
+  padding: 4px;
+  gap: 5px;
+}
+.game-mode #gameTabs {
+  display: none;
+}
+#gameTabs button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: transparent;
+  color: var(--muted);
+  padding: 9px 4px;
+  font-size: 15px;
+  border-radius: 11px;
+}
+#gameTabs button[aria-pressed="true"] {
+  background: linear-gradient(125deg, #5a442e, #403326);
+  color: #ffe7c3;
+  box-shadow:
+    0 1px 4px #160d0866,
+    inset 0 0 0 1px #ecbc7526;
+}
+#gameTabs img {
+  width: 25px;
+  height: 25px;
+}
+#gameTabs .disc {
+  width: 20px;
+}
+.disc {
+  display: block;
+  position: relative;
+  width: 78%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  pointer-events: none;
+  box-shadow:
+    0 2.5px 0 var(--rim),
+    0 4px 4px #13090088,
+    inset 0 1px 1px #ffffff70,
+    inset 0 -2px 3px #1108004a;
+  margin-bottom: 3px;
+}
+.disc.w {
+  --rim: #9a7950;
+  --edge: #bba581;
+  background: linear-gradient(145deg, #fffbef 15%, #f5f1e6 46%, #d4cab3 92%);
+  color: #90612d;
+}
+.disc.b {
+  --rim: #130f0c;
+  --edge: #705d45;
+  background: linear-gradient(140deg, #4a4742 2%, #151413 56%, #282421);
+  color: #f8ce83;
+}
+.disc:before {
+  content: "";
+  inset: 12%;
+  border: 1px solid var(--edge);
+  border-radius: 50%;
+  position: absolute;
+  box-shadow:
+    0 1px 1px #ffffff66,
+    inset 0 1px 3px #100a0555;
+}
+.disc.king:after {
+  content: "♛";
+  position: absolute;
+  inset: 15%;
+  display: grid;
+  place-items: center;
+  font-size: clamp(12px, 5vw, 27px);
+  line-height: 1;
+}
+.course-card .disc {
+  width: 42px;
+  margin: 5px 8px;
+}
+.hero-piece .disc {
+  width: 68px;
+  margin: 10px;
+}
+.section-hero .disc {
+  width: 68px;
+  margin: 0 auto 16px;
+}
+#daily,
+#bonus {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  background: linear-gradient(116deg, #55412f, #3c3025);
+  border: 1px solid #e6c69424;
+}
+#daily small {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+#daily span:last-child {
+  font-size: 26px;
+  color: var(--gold);
+}
+#daily.done {
+  background: #3e492f;
+}
+#activity:empty,
+.stack:empty {
+  display: none;
+}
+#activity {
+  display: grid;
+  gap: 10px;
+}
+#activity .panel {
+  background: #483827;
+}
+#bonus {
+  font-size: 14px;
+  color: var(--gold);
+}
+#modalChoices:has(button:nth-child(3)) {
+  grid-template-columns: 1fr 1fr 1fr;
+}
+#modalChoices button {
+  padding: 12px 6px;
+}
+#modalChoices button small {
+  display: block;
+  margin-top: 4px;
+}
+#modalChoices .disc {
+  width: 32px;
+  margin: 4px auto 10px;
+}
+#modalChoices img {
+  width: 38px;
+  height: 38px;
+  display: block;
+  margin: 0 auto 6px;
+}
+#modalChoices .random {
+  display: grid;
+  place-items: center;
+  font-size: 26px;
+  height: 38px;
+  margin-bottom: 6px;
+}
+#board .taken .disc {
+  opacity: 0.38;
+}
+#board .square.chain {
+  box-shadow: inset 0 0 0 3px #ffdf7b;
+}
+#app header {
+  padding-block: 8px;
+}
+#gameTabs button .disc:before {
+  inset: 15%;
+}
+#lessonBoard .square {
+  position: relative;
+}
+#lessonBoard .square .coord {
+  position: absolute;
+  left: 1px;
+  top: 0;
+  color: #49351e;
+  font-size: 9px;
+}
+#lessonBoard .square .file {
+  right: 1px;
+  bottom: 0;
+  top: auto;
+  left: auto;
+}

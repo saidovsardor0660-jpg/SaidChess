@@ -9,6 +9,14 @@ export function updateStreak(user, now) {
 }
 
 export function profile(id, user, now, extra = []) {
+  const draughts = user.draughts ?? {
+    elo: 1200,
+    played: 0,
+    ratings: {},
+    wins: 0,
+    draws: 0,
+    losses: 0,
+  };
   const wins = user.wins ?? 0;
   const draws = user.draws ?? 0;
   const losses = user.losses ?? 0;
@@ -23,10 +31,11 @@ export function profile(id, user, now, extra = []) {
           ? "Kumush"
           : "Bronza";
   const awards = [
-    ...(user.played ? ["Birinchi reytingli partiya"] : []),
+    ...(user.played + draughts.played ? ["Birinchi reytingli partiya"] : []),
     ...(wins ? ["Birinchi g‘alaba"] : []),
     ...(wins >= 10 ? ["O‘nta g‘alaba"] : []),
     ...((user.mates ?? 0) >= 5 ? ["Mat ustasi"] : []),
+    ...(draughts.wins ? ["Shashkada ilk g‘alaba"] : []),
     ...extra,
   ];
   return {
@@ -37,13 +46,18 @@ export function profile(id, user, now, extra = []) {
     league,
     streak,
     views: user.views ?? 0,
+    draughts: { wins: 0, draws: 0, losses: 0, ratings: {}, ...draughts },
     elo: user.elo,
     played: user.played,
     ratings: user.ratings ?? {},
     wins,
     draws,
     losses,
-    level: 1 + Math.floor((user.played + wins * 2) / 5),
+    level:
+      1 +
+      Math.floor(
+        (user.played + draughts.played + (wins + (draughts.wins ?? 0)) * 2) / 5,
+      ),
     awards,
     joined: user.joined ?? null,
     friendsCount: (user.friends ?? []).length,

@@ -1,5 +1,6 @@
 const collections = [
   "users",
+  "visits",
   "games",
   "queue",
   "tour",

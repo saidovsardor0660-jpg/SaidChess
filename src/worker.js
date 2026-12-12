@@ -1,3 +1,5 @@
+import { Draughts } from "./draughts.js";
+import { accessFor, recordStart, welcome, botName } from "./telegram.js";
 import { loadArena, saveArena } from "./arena-store.js";
 import { Chess } from "chess.js";
 import {
@@ -18,6 +20,15 @@ import {
   updateStreak,
   winners,
 } from "./arena-features.js";
+const kindOf = (game) => game?.variant ?? "chess";
+const gameEngine = (variant) =>
+  variant === "draughts" ? new Draughts() : new Chess();
+const randomSide = () =>
+  crypto.getRandomValues(new Uint8Array(1))[0] % 2 ? "b" : "w";
+function statsFor(person, variant) {
+  if (variant === "chess") return person;
+  return (person.draughts ??= { elo: 1200, played: 0 });
+}
 const json = (x, status = 200) =>
   Response.json(x, { status, headers: { "Cache-Control": "no-store" } });
 const enc = new TextEncoder();
@@ -71,7 +82,7 @@ async function auth(raw, token) {
   )
     throw Error("Telegram imzosi xato");
   const u = JSON.parse(p.get("user"));
-  if (!u.id) throw Error("User missing");
+  if (!u.id || u.is_bot) throw Error("User missing");
   return {
     id: String(u.id),
     name: String(u.first_name || "Player").slice(0, 60),
@@ -90,34 +101,11 @@ export default {
       )
         return json({ error: "Forbidden" }, 403);
       const x = await r.json();
-      const profileTarget = String(x.message?.text ?? "").match(
-        /^\/start(?:@\w+)?\s+profile_(\d{1,18})$/,
-      )?.[1];
-      const appURL = new URL(u.origin);
-      if (profileTarget) appURL.searchParams.set("player", profileTarget);
-      if (
-        x.message?.chat?.type === "private" &&
-        /^\/start(?:@\w+)?(?:\s|$)/.test(x.message?.text || "")
-      )
-        await fetch(
-          "https://api.telegram.org/bot" + e.BOT_TOKEN + "/sendMessage",
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              chat_id: x.message.chat.id,
-              text:
-                "Assalomu alaykum, " +
-                (x.message.from?.first_name || "shaxmatchi") +
-                "! ♟ SaidChess’ga xush kelibsiz. Do‘stlaringiz bilan bellashing, reytingingizni oshiring va shaxmat mahoratingizni rivojlantiring. O‘yinni boshlash uchun pastdagi tugmani bosing.",
-              reply_markup: {
-                inline_keyboard: [
-                  [{ text: "♟ SaidChess", web_app: { url: appURL.href } }],
-                ],
-              },
-            }),
-          },
-        );
+      try {
+        await welcome(e, u.origin, x.message);
+      } catch {
+        return json({ error: "Salomlashuv yuborilmadi" }, 503);
+      }
       return json({ ok: true });
     }
     if (u.pathname === "/live") {
@@ -148,12 +136,21 @@ export default {
     if (!u.pathname.startsWith("/api/")) return e.ASSETS.fetch(r);
     try {
       const user = await auth(r.headers.get("X-Telegram-Init"), e.BOT_TOKEN);
+      const tab = r.headers.get("X-Launch") ?? "";
+      if (!/^[a-z0-9-]{16,64}$/i.test(tab))
+        return json({ error: "Ilovani qayta oching" }, 401);
+      const signature = new URLSearchParams(
+        r.headers.get("X-Telegram-Init"),
+      ).get("hash");
+      user.launch = await webhookSecret(signature + ":" + tab);
+      const username = await botName(e);
       return await e.ARENA.get(e.ARENA.idFromName("main")).fetch(
         "https://arena/action",
         {
           method: "POST",
           body: JSON.stringify({
             user,
+            username,
             action: u.pathname.slice(5),
             body: r.method === "POST" ? await r.json() : {},
           }),
@@ -236,9 +233,24 @@ export class Arena {
     const arena = this;
     return this.ctx.blockConcurrencyWhile(async () => {
       try {
-        const { user, action, body } = await r.json();
-        const s = structuredClone(this.s),
-          id = user.id;
+        const s = structuredClone(this.s);
+        if (new URL(r.url).pathname === "/start") {
+          const { id, referrer } = await r.json();
+          const first = !s.visits[id];
+          const receipt = recordStart(s, id, referrer);
+          saveArena(this.ctx.storage, this.s, s);
+          this.s = s;
+          if (first && s.visits[id].invitedBy)
+            this.notifyPlayers(s, s, id, referrer);
+          return json(receipt);
+        }
+        const { user, action, body, username } = await r.json();
+        const id = user.id;
+        if (!user.launch) throw Error("Sessiya aniqlanmadi");
+        const variant = body.variant ?? "chess";
+        if (!["chess", "draughts"].includes(variant))
+          throw Error("O‘yin turini tanlang");
+        const name = username || this.botUsername;
         const now = Date.now();
         const me = (s.users[id] ??= {
           name: user.name,
@@ -246,6 +258,7 @@ export class Arena {
           played: 0,
           joined: now,
         });
+        const access = accessFor(s, user, name);
         me.name = me.nickname || user.name;
         me.handle = user.handle;
         me.seen = now;
@@ -276,8 +289,8 @@ export class Arena {
           g.result = res;
           g.drawOffer = null;
           if (g.rated && res !== "aborted") {
-            const a = s.users[g.w];
-            const b = s.users[g.b];
+            const a = statsFor(s.users[g.w], kindOf(g));
+            const b = statsFor(s.users[g.b], kindOf(g));
             const format = timeFormat(g.minutes, g.increment);
             a.ratings ??= { bullet: a.elo, blitz: a.elo, rapid: a.elo };
             b.ratings ??= { bullet: b.elo, blitz: b.elo, rapid: b.elo };
@@ -295,7 +308,7 @@ export class Arena {
               player.ratings ??= {};
               player.ratings[format] = g.rating.after[color];
               player.played++;
-              updateStreak(player, now);
+              updateStreak(s.users[g[color]], now);
               const field =
                 res === "draw" ? "draws" : res === color ? "wins" : "losses";
               player[field] = (player[field] ?? 0) + 1;
@@ -307,10 +320,54 @@ export class Arena {
         for (const g of Object.values(s.games)) {
           if (g.b && !g.result && timeLeft(g, now)[g.turn] === 0) {
             g.reason = "timeout";
-            finish(g, timeoutResult(new Chess(g.fen)));
+            finish(
+              g,
+              kindOf(g) === "draughts"
+                ? g.turn === "w"
+                  ? "b"
+                  : "w"
+                : timeoutResult(new Chess(g.fen)),
+            );
           }
         }
-        const make = (w, b, minutes, rated = true, increment = 0) => {
+        // Reopening may finish an ongoing match, but cannot start a new one.
+        if (access.locked) {
+          delete s.queue[id];
+          const current = active();
+          const resume = Boolean(current?.b || activeTournament(id));
+          access.resume = resume;
+          const allowed = [
+            "state",
+            "move",
+            "resign",
+            "abort",
+            "chat",
+            "drawOffer",
+            "drawAccept",
+            "drawDecline",
+            "report",
+          ];
+          if (!resume || !allowed.includes(action)) {
+            if (current && !current.b) delete s.games[current.id];
+            saveArena(this.ctx.storage, this.s, s);
+            this.s = s;
+            return json(
+              {
+                access,
+                error: "Cheksiz kirish uchun 5 ta do‘stingizni taklif qiling",
+              },
+              action === "state" ? 200 : 403,
+            );
+          }
+        }
+        const make = (
+          w,
+          b,
+          minutes,
+          rated = true,
+          increment = 0,
+          gameType = variant,
+        ) => {
           const code = () =>
             String(
               100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000),
@@ -326,13 +383,14 @@ export class Arena {
           const g = {
             id: crypto.randomUUID(),
             code: inviteCode,
+            variant: gameType,
             w,
             b,
             minutes,
             increment,
             rated,
             moves: [],
-            fen: new Chess().fen(),
+            fen: gameEngine(gameType).fen(),
             turn: "w",
             clock: { w: minutes * 60000, b: minutes * 60000 },
             at: now,
@@ -360,6 +418,7 @@ export class Arena {
           const candidates = Object.entries(s.queue).filter(
             ([other, entry]) =>
               other !== id &&
+              kindOf(entry) === kindOf(q) &&
               entry.minutes === q.minutes &&
               (entry.increment ?? 0) === (q.increment ?? 0) &&
               !activeFor(other) &&
@@ -376,7 +435,7 @@ export class Arena {
             crypto.getRandomValues(new Uint8Array(1))[0] % 2
               ? [other, id]
               : [id, other];
-          make(white, black, q.minutes, true, q.increment ?? 0);
+          make(white, black, q.minutes, true, q.increment ?? 0, kindOf(q));
         };
         if (action === "queue") {
           const current = active();
@@ -387,10 +446,18 @@ export class Arena {
             if (current) delete s.games[current.id];
             const old = s.queue[id];
             const since =
-              old?.minutes === mins && old?.increment === inc
+              kindOf(old) === variant &&
+              old?.minutes === mins &&
+              old?.increment === inc
                 ? (old.since ?? old.at)
                 : now;
-            s.queue[id] = { minutes: mins, increment: inc, at: now, since };
+            s.queue[id] = {
+              variant,
+              minutes: mins,
+              increment: inc,
+              at: now,
+              since,
+            };
             match();
           }
         } else if (action === "cancel") {
@@ -401,11 +468,16 @@ export class Arena {
           const current = active();
           if (current?.b || activeTournament(id))
             throw Error("Faol o‘yin yoki turnir bor");
+          const choice = body.color ?? "w";
+          if (!["w", "b", "random"].includes(choice))
+            throw Error("Rangni tanlang");
           const target = body.target ? String(body.target) : null;
           if (target && !(me.friends ?? []).includes(target))
             throw Error("Avval do‘st sifatida qo‘shing");
           delete s.queue[id];
           if (
+            kindOf(current) === variant &&
+            (current?.choice ?? "w") === choice &&
             current?.minutes === mins &&
             (current.increment ?? 0) === inc &&
             (current.target ?? null) === target
@@ -415,6 +487,7 @@ export class Arena {
             if (current) delete s.games[current.id];
             const invited = make(id, null, mins, false, inc);
             invited.target = target;
+            invited.choice = choice;
             out.inviteCode = invited.code;
           }
         } else if (action === "declineChallenge") {
@@ -453,7 +526,11 @@ export class Arena {
             if (current) delete s.games[current.id];
             delete s.queue[id];
             delete s.queue[g.w];
-            g.b = id;
+            const side = g.choice === "random" ? randomSide() : g.choice;
+            if (side === "b") {
+              g.b = g.w;
+              g.w = id;
+            } else g.b = id;
             g.at = now;
           }
         } else if (["move", "resign", "abort", "chat"].includes(action)) {
@@ -495,9 +572,10 @@ export class Arena {
             finish(g, color === "w" ? "b" : "w");
           } else {
             if (g.turn !== color) throw Error("Navbat raqibda");
-            const c = new Chess();
+            const c = gameEngine(kindOf(g));
             for (const m of g.moves) c.move(m);
             const m = c.move({
+              path: body.path,
               from: body.from,
               to: body.to,
               promotion: body.promotion || "q",
@@ -506,6 +584,7 @@ export class Arena {
             g.clock[color] += (g.increment || 0) * 1000;
             g.drawOffer = null;
             g.moves.push({
+              path: m.path,
               from: m.from,
               to: m.to,
               promotion: m.promotion,
@@ -519,7 +598,11 @@ export class Arena {
             g.at = now;
             const res = resultFor(c);
             if (res) {
-              g.reason = c.isCheckmate() ? "mate" : "draw";
+              g.reason = c.isCheckmate()
+                ? kindOf(g) === "draughts"
+                  ? "blocked"
+                  : "mate"
+                : "draw";
               finish(g, res);
             }
           }
@@ -551,7 +634,14 @@ export class Arena {
               if (g.rematchOffer === other) {
                 delete s.queue[id];
                 delete s.queue[other];
-                const n = make(g.b, g.w, g.minutes, g.rated, g.increment || 0);
+                const n = make(
+                  g.b,
+                  g.w,
+                  g.minutes,
+                  g.rated,
+                  g.increment || 0,
+                  kindOf(g),
+                );
                 g.rematchGame = n.id;
                 g.rematchOffer = null;
               } else g.rematchOffer = id;
@@ -578,6 +668,11 @@ export class Arena {
           ].includes(action)
         ) {
           updateFriend(s.users, me, id, String(body.id), action);
+        } else if (action === "cancelFriendRequest") {
+          const other = s.users[body.id];
+          if (!Object.hasOwn(s.users, body.id) || !other.incoming?.includes(id))
+            throw Error("So‘rov topilmadi");
+          other.incoming = other.incoming.filter((sender) => sender !== id);
         } else if (action === "editProfile") {
           const nickname = String(body.name ?? "")
             .trim()
@@ -645,6 +740,7 @@ export class Arena {
           const t = {
             id: crypto.randomUUID(),
             owner: id,
+            variant,
             name,
             players: [id],
             round: 0,
@@ -705,7 +801,7 @@ export class Arena {
             throw Error("Tekshiruvga ruxsat yo‘q");
           const g = s.games[report.game];
           if (!g?.result) throw Error("Partiya hali tugamagan");
-          const history = new Chess();
+          const history = gameEngine(kindOf(g));
           history.setHeader("Event", "SaidChess tournament review");
           history.setHeader("White", s.users[g.w].name.replace(/["\r\n]/g, ""));
           history.setHeader("Black", s.users[g.b].name.replace(/["\r\n]/g, ""));
@@ -753,7 +849,7 @@ export class Arena {
               t.done = true;
             } else {
               t.roundGames = t.schedule[t.round].map(([a, b]) => {
-                const g = make(a, b, 5, true, 2);
+                const g = make(a, b, 5, true, 2, kindOf(t));
                 g.tournament = t.id;
                 return g.id;
               });
@@ -789,7 +885,9 @@ export class Arena {
             prior,
             s,
             id,
-            action.startsWith("friend") ? body.id : null,
+            action.startsWith("friend") || action === "cancelFriendRequest"
+              ? body.id
+              : null,
           );
           const expandProfile = (key, person) =>
             profile(
@@ -810,15 +908,20 @@ export class Arena {
             .reverse()
             .find(
               (g) =>
-                g.result && g.result !== "aborted" && [g.w, g.b].includes(id),
+                kindOf(g) === variant &&
+                g.result &&
+                g.result !== "aborted" &&
+                [g.w, g.b].includes(id),
             );
           return json({
             ...out,
             me: expandProfile(id, me),
-            botUsername: arena.botUsername,
+            botUsername: name,
+            access,
             lastFinished: latest
               ? {
                   id: latest.id,
+                  variant: kindOf(latest),
                   result: latest.result,
                   reason: latest.reason,
                   color: latest.w === id ? "w" : "b",
@@ -832,12 +935,19 @@ export class Arena {
               : null,
             friends: profiles(me.friends ?? []),
             requests: profiles(me.incoming ?? []),
+            sent: profiles(
+              Object.keys(s.users).filter((k) =>
+                s.users[k].incoming?.includes(id),
+              ),
+            ),
             challenges: Object.values(s.games)
               .filter((g) => !g.b && !g.result && g.target === id)
               .map((g) => ({
                 id: g.id,
                 name: s.users[g.w].name,
                 code: g.code,
+                variant: kindOf(g),
+                choice: g.choice ?? "w",
                 minutes: g.minutes,
                 increment: g.increment ?? 0,
               })),
@@ -852,8 +962,16 @@ export class Arena {
                   code: game.b ? null : game.code,
                   names: { w: s.users[game.w]?.name, b: s.users[game.b]?.name },
                   ratings: {
-                    w: game.rating?.after.w ?? s.users[game.w]?.elo,
-                    b: game.rating?.after.b ?? s.users[game.b]?.elo,
+                    w:
+                      game.rating?.after.w ??
+                      (game.w
+                        ? statsFor(s.users[game.w], kindOf(game)).elo
+                        : null),
+                    b:
+                      game.rating?.after.b ??
+                      (game.b
+                        ? statsFor(s.users[game.b], kindOf(game)).elo
+                        : null),
                   },
                   clock: game.b ? timeLeft(game, now) : game.clock,
                 }
@@ -861,6 +979,7 @@ export class Arena {
             waiting: !!s.queue[id],
             queue: s.queue[id]
               ? {
+                  variant: kindOf(s.queue[id]),
                   minutes: s.queue[id].minutes,
                   increment: s.queue[id].increment,
                 }
@@ -869,8 +988,19 @@ export class Arena {
               .sort(([, a], [, b]) => b.elo - a.elo)
               .slice(0, 20)
               .map(([key, u]) => expandProfile(key, u)),
+            draughtsLeaders: Object.entries(s.users)
+              .sort(
+                ([, a], [, b]) =>
+                  (b.draughts?.elo ?? 1200) - (a.draughts?.elo ?? 1200),
+              )
+              .slice(0, 20)
+              .map(([key, u]) => expandProfile(key, u)),
             tournaments: Object.values(s.tour)
-              .slice(-20)
+              .filter(
+                (t) =>
+                  kindOf(t) === variant || (!t.done && t.players.includes(id)),
+              )
+              .slice(-40)
               .map((t) => ({
                 ...t,
                 standings: standings(t, s.games).map((row) => ({
